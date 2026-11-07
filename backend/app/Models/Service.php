@@ -7,7 +7,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Service extends Model
 {
-    protected $fillable = ['name', 'price_per_kg', 'is_active'];
+    protected $fillable = ['name', 'price_per_kg', 'is_active', 'type'];
 
     protected function casts(): array
     {
