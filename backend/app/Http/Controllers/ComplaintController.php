@@ -8,11 +8,6 @@ use Illuminate\Http\Request;
 
 class ComplaintController extends Controller
 {
-    /**
-     * List complaints.
-     * Customers see only their own complaints.
-     * Staff and Admin see all complaints.
-     */
     public function index(Request $request)
     {
         $user = $request->user();
@@ -35,9 +30,6 @@ class ComplaintController extends Controller
         return $query->latest('updated_at')->get();
     }
 
-    /**
-     * View a specific complaint thread with all chat messages.
-     */
     public function show(Request $request, Complaint $complaint)
     {
         $user = $request->user();
@@ -52,8 +44,6 @@ class ComplaintController extends Controller
             'resolver:id,name',
             'messages' => fn ($q) => $q->orderBy('created_at', 'asc'),
         ]);
-
-        // Mark incoming messages as read
         if (in_array($user->role, ['staff', 'admin'])) {
             $complaint->messages()
                 ->where('sender_role', 'customer')
@@ -68,10 +58,6 @@ class ComplaintController extends Controller
 
         return response()->json($complaint);
     }
-
-    /**
-     * Customer or Staff submits a new complaint / chat conversation.
-     */
     public function store(Request $request)
     {
         $user = $request->user();
@@ -111,9 +97,6 @@ class ComplaintController extends Controller
         return response()->json($complaint, 201);
     }
 
-    /**
-     * Send a new message inside an existing complaint thread.
-     */
     public function sendMessage(Request $request, Complaint $complaint)
     {
         $user = $request->user();
@@ -134,23 +117,18 @@ class ComplaintController extends Controller
             'is_read'     => false,
         ]);
 
-        // Auto update complaint status:
-        // If staff/admin replied and it was 'open', move to 'in_review'
-        if (in_array($user->role, ['staff', 'admin']) && $complaint->status === 'open') {
+       if (in_array($user->role, ['staff', 'admin']) && $complaint->status === 'open') {
             $complaint->update(['status' => 'in_review']);
         } elseif ($user->role === 'customer' && $complaint->status === 'resolved') {
             // If customer replies to a resolved complaint, re-open it
             $complaint->update(['status' => 'open']);
         } else {
-            $complaint->touch(); // updates updated_at
+            $complaint->touch(); 
         }
 
         return response()->json($msg, 201);
     }
 
-    /**
-     * Staff or Admin updates complaint status (open, in_review, resolved).
-     */
     public function updateStatus(Request $request, Complaint $complaint)
     {
         $data = $request->validate([

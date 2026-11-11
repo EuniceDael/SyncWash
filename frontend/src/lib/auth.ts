@@ -35,6 +35,7 @@ export type LaundryService = {
   name: string
   price_per_kg: number
   is_active?: boolean
+  type: "service" | "addon"
 }
 
 export type OrderStatusLog = {
@@ -53,7 +54,7 @@ export type CustomerNotification = {
   phone: string
   message: string
   status: "pending" | "sent" | "failed"
-  sent_at: string
+  sent_at: string | null
   created_at: string
 }
 
@@ -71,6 +72,8 @@ export type LaundryOrder = {
   created_at: string
   customer?: { id: number; name: string; phone: string; address?: string }
   service?: { id: number; name: string; price_per_kg: number }
+  services?: LaundryService[]
+  addons?: (LaundryService & { pivot?: { quantity: number } })[]
   handler?: { id: number; name: string }
   status_logs?: OrderStatusLog[]
   notifications?: CustomerNotification[]
@@ -260,10 +263,10 @@ export async function getOrders(params?: {
 /** Orders API: Create new order */
 export async function createOrder(payload: {
   customer_id: number
-  service_id: number
+  service_ids: number[]
+  addons?: { service_id: number; quantity: number }[]
   weight_kg: number
   notes?: string
-  status?: string
 }) {
   const token = getToken()
   const { data } = await api.post<LaundryOrder>("/orders", payload, {
@@ -272,7 +275,7 @@ export async function createOrder(payload: {
   return data
 }
 
-/** Orders API: Update status (triggers automatic SMS notification) */
+/** Orders API: Advance order through its next processing stage */
 export async function updateOrderStatus(orderId: number, status: OrderStatus) {
   const token = getToken()
   const { data } = await api.patch<LaundryOrder>(
@@ -283,12 +286,12 @@ export async function updateOrderStatus(orderId: number, status: OrderStatus) {
   return data
 }
 
-/** Orders API: Send custom SMS notification to customer */
-export async function sendOrderSms(orderId: number, message: string) {
+/** Orders API: Manually edit the current order status */
+export async function editOrderStatus(orderId: number, status: OrderStatus) {
   const token = getToken()
-  const { data } = await api.post<CustomerNotification>(
-    `/orders/${orderId}/sms`,
-    { message },
+  const { data } = await api.patch<LaundryOrder>(
+    `/orders/${orderId}/status/edit`,
+    { status },
     { headers: { Authorization: `Bearer ${token}` } }
   )
   return data

@@ -446,7 +446,7 @@ export default function OwnerDashboard({ user }: { user: AuthUser }) {
                           <span className="font-bold text-ink">
                             {srv.name}{" "}
                             <span className="text-xs font-normal text-muted">
-                              ({srv.orders_count} orders · ₱{srv.price_per_kg}/kg)
+                              ({srv.orders_count} orders · ₱{srv.price_per_kg} flat rate)
                             </span>
                           </span>
                           <span className="font-display font-bold text-brand">
@@ -583,7 +583,7 @@ export default function OwnerDashboard({ user }: { user: AuthUser }) {
                           </span>
                         </div>
                         <p className="text-xs text-muted">
-                          📞 {staff.phone} · Handled:{" "}
+                           {staff.phone} · Handled:{" "}
                           <strong className="text-slate-700">{staff.handled_orders_count ?? 0} orders</strong>
                         </p>
                         <div className="mt-1 flex items-center gap-2 text-xs">
@@ -621,13 +621,13 @@ export default function OwnerDashboard({ user }: { user: AuthUser }) {
                         onClick={() => openEditStaff(staff)}
                         className="rounded-xl border border-line bg-white px-3.5 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100 transition"
                       >
-                        ✏️ Edit / Update
+                         Edit / Update
                       </button>
                       <button
                         onClick={() => setDeletingStaff(staff)}
                         className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2 text-xs font-bold text-red-700 hover:bg-red-100 transition"
                       >
-                        🗑️ Delete
+                         Delete
                       </button>
                     </div>
                   </div>
@@ -776,7 +776,7 @@ export default function OwnerDashboard({ user }: { user: AuthUser }) {
                       </span>
                     </div>
                     <p className="text-xs text-muted mt-0.5">
-                      Customer: <strong>{ord.customer?.name}</strong> ({ord.customer?.phone}) · Service: {ord.service?.name} ({ord.weight_kg}kg)
+                      Customer: <strong>{ord.customer?.name}</strong> ({ord.customer?.phone}) · Services: {ord.services?.length ? ord.services.map((service) => service.name).join(" + ") : ord.service?.name}{ord.addons?.length ? ` · Add-ons: ${ord.addons.map((addon) => `${addon.name} (${addon.pivot?.quantity ?? 1} pcs)`).join(", ")}` : ""} ({ord.weight_kg}kg)
                     </p>
                   </div>
 
@@ -820,7 +820,7 @@ export default function OwnerDashboard({ user }: { user: AuthUser }) {
 
             <form className="mt-5 space-y-4" onSubmit={handleAddStaffSubmit}>
               <div>
-                <label className="text-xs font-bold uppercase tracking-wider text-muted">Staff Name *</label>
+                <label className="text-s font-bold  tracking-wider text-muted">Staff Name *</label>
                 <input
                   className="mt-1.5 w-full rounded-2xl border border-line px-4 py-3 text-sm outline-none focus:border-brand focus:ring-2 focus:ring-brand/15"
                   placeholder="e.g. StaffMaria"
@@ -831,12 +831,12 @@ export default function OwnerDashboard({ user }: { user: AuthUser }) {
               </div>
 
               <div>
-                <label className="text-xs font-bold uppercase tracking-wider text-muted">
-                  Phone Number (09XXXXXXXXX) *
+                <label className="text-s font-bold tracking-wider text-muted">
+                  Phone Number *
                 </label>
                 <input
                   className="mt-1.5 w-full rounded-2xl border border-line px-4 py-3 text-sm outline-none focus:border-brand focus:ring-2 focus:ring-brand/15"
-                  placeholder="09XXXXXXXXX"
+                  placeholder="Enter phone number"
                   required
                   pattern="09\d{9}"
                   title="Must be 11 digits starting with 09"
@@ -846,7 +846,7 @@ export default function OwnerDashboard({ user }: { user: AuthUser }) {
               </div>
 
               <div>
-                <label className="text-xs font-bold uppercase tracking-wider text-muted">
+                <label className="text-s font-bold tracking-wider text-muted">
                   Password (min 8 chars) *
                 </label>
                 <div className="relative mt-1.5">
@@ -1073,7 +1073,7 @@ export default function OwnerDashboard({ user }: { user: AuthUser }) {
 
             <form className="mt-5 space-y-4" onSubmit={handleAddCustomerSubmit}>
               <div>
-                <label className="text-xs font-bold uppercase tracking-wider text-muted">Customer Name *</label>
+                <label className="text-s font-bold tracking-wider text-muted">Customer Name *</label>
                 <input
                   className="mt-1.5 w-full rounded-2xl border border-line px-4 py-3 text-sm outline-none focus:border-brand"
                   placeholder="e.g. Maria Santos"
@@ -1084,12 +1084,12 @@ export default function OwnerDashboard({ user }: { user: AuthUser }) {
               </div>
 
               <div>
-                <label className="text-xs font-bold uppercase tracking-wider text-muted">
-                  Phone Number (09XXXXXXXXX) *
+                <label className="text-s font-bold tracking-wider text-muted">
+                  Phone Number *
                 </label>
                 <input
                   className="mt-1.5 w-full rounded-2xl border border-line px-4 py-3 text-sm outline-none focus:border-brand"
-                  placeholder="09XXXXXXXXX"
+                  placeholder="Enter phone number"
                   required
                   pattern="09\d{9}"
                   title="Must be 11 digits starting with 09"
@@ -1099,7 +1099,7 @@ export default function OwnerDashboard({ user }: { user: AuthUser }) {
               </div>
 
               <div>
-                <label className="text-xs font-bold uppercase tracking-wider text-muted">Address (Optional)</label>
+                <label className="text-s font-bold tracking-wider text-muted">Address (Optional)</label>
                 <input
                   className="mt-1.5 w-full rounded-2xl border border-line px-4 py-3 text-sm outline-none focus:border-brand"
                   placeholder="e.g. 456 Quezon Blvd, Quezon City"
@@ -1109,7 +1109,7 @@ export default function OwnerDashboard({ user }: { user: AuthUser }) {
               </div>
 
               <div>
-                <label className="text-xs font-bold uppercase tracking-wider text-muted">
+                <label className="text-s font-bold tracking-wider text-muted">
                   Password (Optional)
                 </label>
                 <div className="relative mt-1.5">
@@ -1390,7 +1390,7 @@ export default function OwnerDashboard({ user }: { user: AuthUser }) {
                     viewingCustomer.customer_orders.map((ord) => (
                       <div key={ord.id} className="flex items-center justify-between py-2.5 text-xs">
                         <div>
-                          <span className="font-bold">{ord.order_number}</span> · {ord.service?.name} ({ord.weight_kg}kg)
+                          <span className="font-bold">{ord.order_number}</span> · {ord.services?.length ? ord.services.map((service) => service.name).join(" + ") : ord.service?.name}{ord.addons?.length ? ` · Add-ons: ${ord.addons.map((addon) => `${addon.name} (${addon.pivot?.quantity ?? 1} pcs)`).join(", ")}` : ""} ({ord.weight_kg}kg)
                         </div>
                         <div className="flex items-center gap-2">
                           <span className="font-bold text-brand">₱{Number(ord.total_amount).toFixed(2)}</span>

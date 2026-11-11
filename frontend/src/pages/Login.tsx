@@ -134,13 +134,13 @@ export default function Login({ onSubmit }: LoginProps) {
         {/* Form */}
         <form className="mt-8 space-y-5" onSubmit={handleSubmit}>
           <label className="block text-sm font-semibold" htmlFor="login-field">
-            Username or Phone number
+            Username
             <input
               autoComplete="username"
               className="mt-2 w-full rounded-2xl border border-line px-4 py-3.5 font-normal outline-none transition focus:border-brand focus:ring-2 focus:ring-brand/15"
               id="login-field"
               name="login"
-              placeholder="e.g. OwnerDirk, StaffJames, or 09XXXXXXXXX"
+              placeholder="Enter your phone number"
               required
               type="text"
             />

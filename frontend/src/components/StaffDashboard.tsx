@@ -8,12 +8,12 @@ import {
   OrderStatus,
   createCustomer,
   createOrder,
+  editOrderStatus,
   getApiErrorMessage,
   getCustomerProfile,
   getCustomers,
   getOrders,
   getServices,
-  sendOrderSms,
   updateCustomer,
   updateOrderStatus,
 } from "../lib/auth"
@@ -82,10 +82,10 @@ const STATUS_CONFIG: Record<
     bg: "bg-purple-100",
     text: "text-purple-800",
     next: "done",
-    nextLabel: "Mark Ready for Pickup",
+    nextLabel: "Mark Complete",
   },
   done: {
-    label: "Ready for Pickup",
+    label: "Complete · Ready for Pickup",
     bg: "bg-emerald-100",
     text: "text-emerald-800",
     next: "picked_up",
@@ -110,19 +110,15 @@ const ALL_STATUSES: OrderStatus[] = [
 ]
 
 export default function StaffDashboard({ user }: { user: AuthUser }) {
-  const [activeTab, setActiveTab] = useState<"orders" | "new_order" | "customers" | "sms_center" | "complaints">("orders")
+  const [activeTab, setActiveTab] = useState<"orders" | "new_order" | "customers" | "notifications" | "complaints">("orders")
   const [orders, setOrders] = useState<LaundryOrder[]>([])
   const [customers, setCustomers] = useState<AuthUser[]>([])
   const [services, setServices] = useState<LaundryService[]>([])
   const [isLoading, setIsLoading] = useState(false)
   const [statusFilter, setStatusFilter] = useState<string>("all")
+  const [savingStatusFor, setSavingStatusFor] = useState<number | null>(null)
   const [searchQuery, setSearchQuery] = useState("")
   const [alertMsg, setAlertMsg] = useState<{ text: string; isError: boolean } | null>(null)
-
-  // Order modal / SMS modal states
-  const [smsModalOrder, setSmsModalOrder] = useState<LaundryOrder | null>(null)
-  const [customSmsText, setCustomSmsText] = useState("")
-  const [isSendingSms, setIsSendingSms] = useState(false)
 
   // Customer Profile modal state
   const [viewCustomer, setViewCustomer] = useState<AuthUser | null>(null)
@@ -133,11 +129,11 @@ export default function StaffDashboard({ user }: { user: AuthUser }) {
   const [editAddress, setEditAddress] = useState("")
   const [editPassword, setEditPassword] = useState("")
   const [showEditPassword, setShowEditPassword] = useState(false)
-  const [showViewCustomerPassword, setShowViewCustomerPassword] = useState(false)
 
   // New Order Form state
   const [newCustomerId, setNewCustomerId] = useState<number | "">("")
-  const [newServiceId, setNewServiceId] = useState<number | "">("")
+  const [newServiceIds, setNewServiceIds] = useState<number[]>([])
+  const [newAddonQuantities, setNewAddonQuantities] = useState<Record<number, number>>({})
   const [newWeight, setNewWeight] = useState<number | "">("")
   const [newNotes, setNewNotes] = useState("")
   const [isSubmittingOrder, setIsSubmittingOrder] = useState(false)
@@ -149,7 +145,6 @@ export default function StaffDashboard({ user }: { user: AuthUser }) {
   const [regPassword, setRegPassword] = useState("")
   const [showRegPassword, setShowRegPassword] = useState(false)
   const [isRegisteringCustomer, setIsRegisteringCustomer] = useState(false)
-  const [revealedCustomerPasswords, setRevealedCustomerPasswords] = useState<Record<number, boolean>>({})
 
   useEffect(() => {
     loadAllData()
@@ -166,9 +161,6 @@ export default function StaffDashboard({ user }: { user: AuthUser }) {
       setOrders(ordersData)
       setCustomers(customersData)
       setServices(servicesData)
-      if (servicesData.length > 0 && newServiceId === "") {
-        setNewServiceId(servicesData[0].id)
-      }
     } catch (err) {
       setAlertMsg({ text: getApiErrorMessage(err), isError: true })
     } finally {
@@ -183,42 +175,60 @@ export default function StaffDashboard({ user }: { user: AuthUser }) {
     }, 6000)
   }
 
-  // Handle Order Status Advance / Change
+  // Advance an order through the next processing stage.
   async function handleStatusChange(orderId: number, nextStatus: OrderStatus) {
+    const previousStatus = orders.find((order) => order.id === orderId)?.status
+    if (!previousStatus || savingStatusFor === orderId) return
+
+    setSavingStatusFor(orderId)
+    setOrders((prev) => prev.map((order) =>
+      order.id === orderId ? { ...order, status: nextStatus } : order
+    ))
+
     try {
       const updated = await updateOrderStatus(orderId, nextStatus)
       setOrders((prev) => prev.map((o) => (o.id === orderId ? updated : o)))
-      showAlert(
-        `Order ${updated.order_number} status updated to "${STATUS_CONFIG[nextStatus].label}". Automated SMS sent to customer!`
-      )
+      showAlert(nextStatus === "done"
+        ? `Order ${updated.order_number} is complete and ready for pickup. A completion SMS notice was recorded.`
+        : `Order ${updated.order_number} status updated to "${STATUS_CONFIG[nextStatus].label}".`)
     } catch (err) {
+      setOrders((prev) => prev.map((order) =>
+        order.id === orderId ? { ...order, status: previousStatus } : order
+      ))
       showAlert(getApiErrorMessage(err), true)
+    } finally {
+      setSavingStatusFor(null)
     }
   }
 
-  // Handle Custom SMS Send
-  async function handleSendSms(e: React.FormEvent) {
-    e.preventDefault()
-    if (!smsModalOrder || !customSmsText.trim()) return
+  // Save a manually selected status immediately.
+  async function handleStatusEdit(orderId: number, selectedStatus: OrderStatus) {
+    const previousStatus = orders.find((order) => order.id === orderId)?.status
+    if (!previousStatus || selectedStatus === previousStatus || savingStatusFor === orderId) return
 
-    setIsSendingSms(true)
+    setSavingStatusFor(orderId)
+    setOrders((prev) => prev.map((order) =>
+      order.id === orderId ? { ...order, status: selectedStatus } : order
+    ))
+
     try {
-      await sendOrderSms(smsModalOrder.id, customSmsText.trim())
-      showAlert(`SMS successfully dispatched to ${smsModalOrder.customer?.name} (${smsModalOrder.customer?.phone})`)
-      setCustomSmsText("")
-      setSmsModalOrder(null)
-      loadAllData()
+      const updated = await editOrderStatus(orderId, selectedStatus)
+      setOrders((prev) => prev.map((order) => (order.id === orderId ? updated : order)))
+      showAlert(`Order ${updated.order_number} status changed to "${STATUS_CONFIG[updated.status].label}".`)
     } catch (err) {
+      setOrders((prev) => prev.map((order) =>
+        order.id === orderId ? { ...order, status: previousStatus } : order
+      ))
       showAlert(getApiErrorMessage(err), true)
     } finally {
-      setIsSendingSms(false)
+      setSavingStatusFor(null)
     }
   }
 
   // Handle New Order Submission
   async function handleCreateOrderSubmit(e: React.FormEvent) {
     e.preventDefault()
-    if (!newCustomerId || !newServiceId || !newWeight || Number(newWeight) <= 0) {
+    if (!newCustomerId || newServiceIds.length === 0 || !newWeight || Number(newWeight) <= 0) {
       showAlert("Please fill in all order details with a valid weight.", true)
       return
     }
@@ -227,17 +237,21 @@ export default function StaffDashboard({ user }: { user: AuthUser }) {
     try {
       const created = await createOrder({
         customer_id: Number(newCustomerId),
-        service_id: Number(newServiceId),
+        service_ids: newServiceIds,
+        addons: Object.entries(newAddonQuantities)
+          .filter(([, quantity]) => quantity > 0)
+          .map(([serviceId, quantity]) => ({ service_id: Number(serviceId), quantity })),
         weight_kg: Number(newWeight),
         notes: newNotes,
-        status: "received",
       })
 
       showAlert(
-        `Order ${created.order_number} successfully recorded for ${created.customer?.name}! Total: ₱${Number(created.total_amount).toFixed(2)}. SMS notification dispatched!`
+        `Order ${created.order_number} successfully recorded for ${created.customer?.name}! Total: ₱${Number(created.total_amount).toFixed(2)}.`
       )
       setNewWeight("")
       setNewNotes("")
+      setNewServiceIds([])
+      setNewAddonQuantities({})
       setActiveTab("orders")
       loadAllData()
     } catch (err) {
@@ -258,9 +272,7 @@ export default function StaffDashboard({ user }: { user: AuthUser }) {
         regAddress,
         regPassword ? regPassword : undefined
       )
-      showAlert(
-        `Customer "${created.name}" (${created.phone}) registered! Login password is "${regPassword || "12345678"}".`
-      )
+      showAlert(`Customer "${created.name}" (${created.phone}) registered successfully.`)
       setRegName("")
       setRegPhone("")
       setRegAddress("")
@@ -342,9 +354,20 @@ export default function StaffDashboard({ user }: { user: AuthUser }) {
   )
 
   // Real-time price calculation for New Order form
-  const selectedService = services.find((s) => s.id === Number(newServiceId))
-  const calculatedTotal =
-    selectedService && Number(newWeight) > 0 ? (selectedService.price_per_kg * Number(newWeight)).toFixed(2) : "0.00"
+  const serviceOptions = services.filter((service) => service.type === "service")
+  const addonOptions = services.filter((service) => service.type === "addon")
+  const selectedServices = serviceOptions.filter((service) => newServiceIds.includes(service.id))
+  const selectedAddons = addonOptions.filter((addon) => (newAddonQuantities[addon.id] ?? 0) > 0)
+  const serviceTotal = selectedServices.reduce((total, service) => total + Number(service.price_per_kg), 0)
+  const addonTotal = selectedAddons.reduce(
+    (total, addon) => total + Number(addon.price_per_kg) * newAddonQuantities[addon.id],
+    0
+  )
+  const calculatedTotal = (serviceTotal + addonTotal).toFixed(2)
+  const orderServiceNames = (order: LaundryOrder) =>
+    order.services?.length ? order.services.map((service) => service.name).join(" + ") : order.service?.name
+  const orderAddonNames = (order: LaundryOrder) =>
+    order.addons?.map((addon) => `${addon.name} (${addon.pivot?.quantity ?? 1} pcs)`).join(", ")
 
   return (
     <div className="mt-8 space-y-8">
@@ -383,7 +406,7 @@ export default function StaffDashboard({ user }: { user: AuthUser }) {
           <p className="mt-2 font-display text-3xl font-bold text-emerald-600">
             {orders.filter((o) => o.status === "done").length}
           </p>
-          <p className="mt-1 text-xs text-muted">Customer notified via SMS</p>
+          <p className="mt-1 text-xs text-muted">Completion notice recorded</p>
         </div>
 
         <div className="rounded-3xl border border-line bg-white p-5 shadow-card">
@@ -425,12 +448,12 @@ export default function StaffDashboard({ user }: { user: AuthUser }) {
         </button>
 
         <button
-          onClick={() => setActiveTab("sms_center")}
+          onClick={() => setActiveTab("notifications")}
           className={`flex items-center gap-2 rounded-2xl px-5 py-3 text-sm font-bold transition ${
-            activeTab === "sms_center" ? "bg-brand text-white shadow-button" : "bg-white text-muted hover:text-ink"
+            activeTab === "notifications" ? "bg-brand text-white shadow-button" : "bg-white text-muted hover:text-ink"
           }`}
         >
-          <span>📱 SMS Dispatch Logs</span>
+          <span>📱 Completion SMS Logs</span>
           <span className="rounded-full bg-white/20 px-2 py-0.5 text-xs">{allNotifications.length}</span>
         </button>
 
@@ -448,7 +471,7 @@ export default function StaffDashboard({ user }: { user: AuthUser }) {
       </div>
 
       {/* =========================================================================
-          TAB 1: MANAGE ORDERS (List, Filter, Advance Status, Send SMS)
+          TAB 1: MANAGE ORDERS (List, Filter, Advance Status)
           ========================================================================= */}
       {activeTab === "orders" && (
         <div className="space-y-6">
@@ -540,49 +563,42 @@ export default function StaffDashboard({ user }: { user: AuthUser }) {
                       {/* Right: Service, Weight, Total & Actions */}
                       <div className="flex flex-wrap items-center gap-3">
                         <div className="rounded-2xl bg-canvas px-4 py-2 text-right">
-                          <p className="text-xs font-semibold text-muted">{order.service?.name}</p>
+                          <p className="text-xs font-semibold text-muted">{orderServiceNames(order)}</p>
+                          {orderAddonNames(order) && (
+                            <p className="text-[11px] text-muted">Add-ons: {orderAddonNames(order)}</p>
+                          )}
                           <p className="font-display text-lg font-bold text-brand">
                             ₱{Number(order.total_amount).toFixed(2)}
                             <span className="text-xs font-normal text-muted"> ({order.weight_kg} kg)</span>
                           </p>
                         </div>
 
-                        {/* Status Advancer button */}
-                        {conf.next && (
-                          <button
-                            onClick={() => handleStatusChange(order.id, conf.next!)}
-                            className="rounded-2xl bg-brand px-4 py-3 text-xs font-bold text-white shadow-button transition hover:bg-brand-dark"
-                          >
-                            ▶ {conf.nextLabel}
-                          </button>
-                        )}
-
-                        {/* Direct Status Selector */}
-                        <select
-                          className="rounded-2xl border border-line bg-white px-3 py-3 text-xs font-semibold outline-none transition focus:border-brand"
-                          value={order.status}
-                          onChange={(e) => handleStatusChange(order.id, e.target.value as OrderStatus)}
-                        >
-                          {ALL_STATUSES.map((st) => (
-                            <option key={st} value={st}>
-                              Set: {STATUS_CONFIG[st].label}
-                            </option>
-                          ))}
-                        </select>
-
-                        {/* Send Custom SMS button */}
-                        <button
-                          onClick={() => {
-                            setSmsModalOrder(order)
-                            setCustomSmsText(
-                              `SyncWash Update: Hi ${order.customer?.name}, regarding order ${order.order_number}: `
-                            )
-                          }}
-                          className="rounded-2xl border border-line bg-white px-3 py-3 text-xs font-bold text-slate-700 transition hover:bg-slate-50"
-                          title="Send SMS to customer"
-                        >
-                          📱 SMS
-                        </button>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <label className="flex items-center gap-2 text-xs font-semibold text-muted">
+                            Edit status
+                            <select
+                              className="rounded-2xl border border-line bg-white px-3 py-3 text-xs font-semibold text-ink outline-none transition focus:border-brand"
+                              value={order.status}
+                              disabled={savingStatusFor === order.id}
+                              aria-label={`Edit status for order ${order.order_number}`}
+                              onChange={(e) => handleStatusEdit(order.id, e.target.value as OrderStatus)}
+                            >
+                              {ALL_STATUSES.map((status) => (
+                                <option key={status} value={status}>{STATUS_CONFIG[status].label}</option>
+                              ))}
+                            </select>
+                          </label>
+                          {conf.next && (
+                            <button
+                              type="button"
+                              onClick={() => handleStatusChange(order.id, conf.next!)}
+                              disabled={savingStatusFor === order.id}
+                              className="rounded-2xl bg-brand px-4 py-3 text-xs font-bold text-white shadow-button transition hover:bg-brand-dark disabled:cursor-wait disabled:opacity-60"
+                            >
+                              ▶ {conf.nextLabel}
+                            </button>
+                          )}
+                        </div>
                       </div>
                     </div>
 
@@ -599,10 +615,10 @@ export default function StaffDashboard({ user }: { user: AuthUser }) {
                       <div className="flex items-center gap-2">
                         {order.notifications && order.notifications.length > 0 ? (
                           <span className="font-semibold text-emerald-700">
-                            ✓ {order.notifications.length} SMS sent (Latest: {order.notifications[0].message.slice(0, 45)}...)
+                            ✓ Completion notice logged (Latest: {order.notifications[0].message.slice(0, 45)}...)
                           </span>
                         ) : (
-                          <span>No SMS dispatched yet</span>
+                          <span>No completion notice yet</span>
                         )}
                       </div>
                     </div>
@@ -615,7 +631,7 @@ export default function StaffDashboard({ user }: { user: AuthUser }) {
       )}
 
       {/* =========================================================================
-          TAB 2: ADD NEW LAUNDRY ORDER (Record Customer Order & Service)
+          TAB 2: ADD NEW LAUNDRY ORDER (Record Services and Optional Add-ons)
           ========================================================================= */}
       {activeTab === "new_order" && (
         <div className="rounded-4xl border border-line bg-white p-7 shadow-card sm:p-9">
@@ -623,7 +639,7 @@ export default function StaffDashboard({ user }: { user: AuthUser }) {
             <div>
               <h2 className="font-display text-2xl font-bold">Record New Laundry Order</h2>
               <p className="mt-1 text-sm text-muted">
-                Assign customer, select laundry service availed, enter weight, and notify via SMS.
+                Select Wash and/or Dry, choose optional add-ons, then enter the measured weight.
               </p>
             </div>
             <button
@@ -655,37 +671,104 @@ export default function StaffDashboard({ user }: { user: AuthUser }) {
               </select>
             </div>
 
-            {/* Service Availed (Cards) */}
+            {/* Laundry services */}
             <div>
               <label className="text-xs font-bold uppercase tracking-wider text-muted">
-                2. Service Availed *
+                2. Services Availed * (choose one or both)
               </label>
               <div className="mt-2 grid gap-3 sm:grid-cols-3">
-                {services.map((srv) => (
+                {serviceOptions.map((srv) => (
                   <button
                     type="button"
                     key={srv.id}
-                    onClick={() => setNewServiceId(srv.id)}
+                    onClick={() => {
+                      if (newServiceIds.includes(srv.id)) {
+                        setNewServiceIds((selected) => selected.filter((id) => id !== srv.id))
+                        return
+                      }
+                      const isDryOption = /^dry/i.test(srv.name)
+                      const alreadySelectedDry = serviceOptions.some(
+                        (service) => /^dry/i.test(service.name) && newServiceIds.includes(service.id)
+                      )
+                      if (newServiceIds.length < 2 && !(isDryOption && alreadySelectedDry)) {
+                        setNewServiceIds((selected) => [...selected, srv.id])
+                      }
+                    }}
                     className={`rounded-2xl border p-4 text-left transition ${
-                      newServiceId === srv.id
+                      newServiceIds.includes(srv.id)
                         ? "border-brand bg-brand-soft shadow-sm"
                         : "border-line bg-white hover:border-slate-300"
                     }`}
                   >
                     <p className="font-display font-bold text-ink">{srv.name}</p>
                     <p className="mt-1 text-xs font-semibold text-brand">
-                      ₱{Number(srv.price_per_kg).toFixed(2)} / kg
+                      ₱{Number(srv.price_per_kg).toFixed(2)} flat rate
                     </p>
                   </button>
                 ))}
               </div>
             </div>
 
-            {/* Weight Input & Live Amount Calculation */}
+            {/* Optional add-ons */}
+            <div>
+              <label className="text-xs font-bold uppercase tracking-wider text-muted">
+                3. Add-ons (optional)
+              </label>
+              <div className="mt-2 grid gap-3 sm:grid-cols-3">
+                {addonOptions.map((addon) => {
+                  const quantity = newAddonQuantities[addon.id] ?? 0
+
+                  return (
+                    <div
+                      key={addon.id}
+                      className={`rounded-2xl border p-4 transition ${
+                        quantity > 0 ? "border-brand bg-brand-soft shadow-sm" : "border-line bg-white"
+                      }`}
+                    >
+                      <p className="font-display font-bold text-ink">{addon.name}</p>
+                      <p className="mt-1 text-xs font-semibold text-brand">
+                        ₱{Number(addon.price_per_kg).toFixed(2)} / piece
+                      </p>
+                      <div className="mt-3 flex items-center gap-3">
+                        <button
+                          type="button"
+                          aria-label={`Remove one ${addon.name}`}
+                          disabled={quantity === 0}
+                          onClick={() => setNewAddonQuantities((prev) => ({
+                            ...prev,
+                            [addon.id]: Math.max(0, quantity - 1),
+                          }))}
+                          className="grid size-8 place-items-center rounded-xl border border-line bg-white text-lg font-bold disabled:opacity-40"
+                        >
+                          −
+                        </button>
+                        <span className="min-w-16 text-center text-sm font-semibold">
+                          {quantity} {quantity === 1 ? "piece" : "pieces"}
+                        </span>
+                        <button
+                          type="button"
+                          aria-label={`Add one ${addon.name}`}
+                          disabled={quantity >= 100}
+                          onClick={() => setNewAddonQuantities((prev) => ({
+                            ...prev,
+                            [addon.id]: quantity + 1,
+                          }))}
+                          className="grid size-8 place-items-center rounded-xl border border-line bg-white text-lg font-bold disabled:opacity-40"
+                        >
+                          +
+                        </button>
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+            </div>
+
+            {/* Weight Input & Order Total */}
             <div className="grid gap-6 md:grid-cols-2">
               <div>
                 <label className="text-xs font-bold uppercase tracking-wider text-muted">
-                  3. Weight in Kilograms (kg) *
+                  4. Weight in Kilograms (kg) *
                 </label>
                 <input
                   type="number"
@@ -702,12 +785,14 @@ export default function StaffDashboard({ user }: { user: AuthUser }) {
 
               {/* Total Summary Display */}
               <div className="rounded-3xl border border-brand/30 bg-gradient-to-br from-indigo-50 to-purple-50 p-5">
-                <span className="text-xs font-bold uppercase tracking-wider text-muted">Calculated Total</span>
+                <span className="text-xs font-bold uppercase tracking-wider text-muted">Order Total</span>
                 <p className="mt-1 font-display text-3xl font-extrabold text-brand">
                   ₱{calculatedTotal}
                 </p>
                 <p className="mt-1 text-xs text-muted">
-                  {selectedService?.name} @ ₱{selectedService?.price_per_kg}/kg × {Number(newWeight) || 0} kg
+                  Services: {selectedServices.map((service) => service.name).join(" + ") || "Select service(s)"}
+                  {serviceTotal > 0 && ` · Services: ₱${serviceTotal.toFixed(2)} flat rate`}
+                  {selectedAddons.length > 0 && ` · Add-ons: ${selectedAddons.map((addon) => `${addon.name} × ${newAddonQuantities[addon.id]} @ ₱${Number(addon.price_per_kg).toFixed(2)}`).join(", ")}`}
                 </p>
               </div>
             </div>
@@ -715,7 +800,7 @@ export default function StaffDashboard({ user }: { user: AuthUser }) {
             {/* Garment Notes */}
             <div>
               <label className="text-xs font-bold uppercase tracking-wider text-muted">
-                4. Garment Handling Notes (Optional)
+                5. Garment Handling Notes (Optional)
               </label>
               <textarea
                 rows={3}
@@ -727,15 +812,15 @@ export default function StaffDashboard({ user }: { user: AuthUser }) {
             </div>
 
             <div className="rounded-2xl bg-amber-50 p-4 text-xs font-medium text-amber-900 border border-amber-200">
-              ⚡ Submitting this order will automatically generate a tracking number (SW-...) and dispatch an SMS receipt to the customer's phone!
+              ⚡ A completion notice is recorded only when the order reaches Complete. SMS delivery requires a configured SMS provider.
             </div>
 
             <button
               type="submit"
-              disabled={isSubmittingOrder}
+              disabled={isSubmittingOrder || newServiceIds.length === 0}
               className="w-full rounded-2xl bg-brand py-4 font-display text-sm font-bold text-white shadow-button transition hover:bg-brand-dark disabled:opacity-60"
             >
-              {isSubmittingOrder ? "Recording Order & Sending SMS..." : "Record Order & Notify Customer via SMS"}
+              {isSubmittingOrder ? "Recording Order..." : "Record Order"}
             </button>
           </form>
         </div>
@@ -812,7 +897,7 @@ export default function StaffDashboard({ user }: { user: AuthUser }) {
                   </button>
                 </div>
                 <p className="mt-1 text-xs text-muted">
-                  Leave blank to use default initial password: <strong className="text-brand">12345678</strong>.
+                  Leave blank to use the default initial password.
                 </p>
               </div>
 
@@ -872,23 +957,23 @@ export default function StaffDashboard({ user }: { user: AuthUser }) {
       {/* =========================================================================
           TAB 4: SMS NOTIFICATIONS DISPATCH LOGS
           ========================================================================= */}
-      {activeTab === "sms_center" && (
+      {activeTab === "notifications" && (
         <div className="rounded-4xl border border-line bg-white p-7 shadow-card sm:p-9">
           <div className="flex items-center justify-between border-b border-line pb-5">
             <div>
-              <h2 className="font-display text-2xl font-bold">SMS Notifications Dispatch Center</h2>
+              <h2 className="font-display text-2xl font-bold">Order Completion Notifications</h2>
               <p className="mt-1 text-sm text-muted">
-                Real-time log of all automatic and custom SMS text messages sent to customers.
+                Notices are recorded when an order is marked complete. Connect an SMS provider to deliver them by text.
               </p>
             </div>
             <span className="rounded-full bg-emerald-100 px-3 py-1 text-xs font-bold text-emerald-800">
-              ✓ Service Active
+              Completion only
             </span>
           </div>
 
           <div className="mt-6 divide-y divide-line/60">
             {allNotifications.length === 0 ? (
-              <p className="py-12 text-center text-sm text-muted">No SMS notifications recorded yet.</p>
+              <p className="py-12 text-center text-sm text-muted">No completion notices recorded yet.</p>
             ) : (
               allNotifications.map((notif, index) => (
                 <div key={index} className="flex flex-col gap-2 py-4 sm:flex-row sm:items-center sm:justify-between">
@@ -909,7 +994,7 @@ export default function StaffDashboard({ user }: { user: AuthUser }) {
 
                   <div className="text-right sm:min-w-[140px]">
                     <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-bold text-emerald-800">
-                      Dispatched
+                      Logged
                     </span>
                     <p className="mt-1 text-xs text-muted">
                       {new Date(notif.created_at || notif.sent_at).toLocaleTimeString([], {
@@ -1028,30 +1113,6 @@ export default function StaffDashboard({ user }: { user: AuthUser }) {
                     <p className="font-bold">{viewCustomer.phone}</p>
                   </div>
                   <div className="rounded-2xl bg-canvas p-3">
-                    <div className="flex items-center justify-between">
-                      <p className="text-xs text-muted">Password</p>
-                      <button
-                        type="button"
-                        onClick={() => setShowViewCustomerPassword((prev) => !prev)}
-                        className="flex items-center gap-1 text-[11px] font-semibold text-brand hover:text-brand-dark"
-                        aria-label={showViewCustomerPassword ? "Hide password" : "Show password"}
-                      >
-                        {showViewCustomerPassword ? (
-                          <>
-                            <EyeOffIcon className="size-3" /> Hide
-                          </>
-                        ) : (
-                          <>
-                            <EyeIcon className="size-3" /> Show
-                          </>
-                        )}
-                      </button>
-                    </div>
-                    <p className="mt-0.5 font-mono font-bold text-ink">
-                      {showViewCustomerPassword ? (viewCustomer.plain_password || "12345678") : "••••••••"}
-                    </p>
-                  </div>
-                  <div className="rounded-2xl bg-canvas p-3">
                     <p className="text-xs text-muted">Total Orders</p>
                     <p className="font-bold">{viewCustomer.orders_count ?? 0} orders</p>
                   </div>
@@ -1085,7 +1146,8 @@ export default function StaffDashboard({ user }: { user: AuthUser }) {
                   viewCustomer.customer_orders.map((ord) => (
                     <div key={ord.id} className="flex items-center justify-between py-2 text-xs">
                       <div>
-                        <span className="font-bold">{ord.order_number}</span> · {ord.service?.name} ({ord.weight_kg}kg)
+                        <span className="font-bold">{ord.order_number}</span> · {orderServiceNames(ord)}
+                        {orderAddonNames(ord) ? ` · Add-ons: ${orderAddonNames(ord)}` : ""} ({ord.weight_kg}kg)
                       </div>
                       <div className="flex items-center gap-2">
                         <span className="font-bold text-brand">₱{Number(ord.total_amount).toFixed(2)}</span>
@@ -1099,12 +1161,12 @@ export default function StaffDashboard({ user }: { user: AuthUser }) {
               </div>
             </div>
 
-            {/* Customer's Received SMS History */}
+            {/* Customer's completion notice history */}
             <div className="mt-6 border-t border-line pt-4">
-              <h4 className="font-display font-bold">SMS Notifications Sent to Customer</h4>
+              <h4 className="font-display font-bold">Order Completion Notices</h4>
               <div className="mt-3 divide-y divide-line/60 max-h-[160px] overflow-y-auto">
                 {!viewCustomer.customer_notifications || viewCustomer.customer_notifications.length === 0 ? (
-                  <p className="py-3 text-xs text-muted">No SMS history recorded.</p>
+                  <p className="py-3 text-xs text-muted">No completion notices recorded.</p>
                 ) : (
                   viewCustomer.customer_notifications.map((n, idx) => (
                     <div key={idx} className="py-2 text-xs">
@@ -1119,92 +1181,6 @@ export default function StaffDashboard({ user }: { user: AuthUser }) {
         </div>
       )}
 
-      {/* =========================================================================
-          MODAL: SEND CUSTOM SMS NOTIFICATION
-          ========================================================================= */}
-      {smsModalOrder && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-lg rounded-4xl bg-white p-7 shadow-soft sm:p-8">
-            <div className="flex items-center justify-between border-b border-line pb-4">
-              <div>
-                <span className="text-xs font-bold uppercase tracking-wider text-brand">Direct SMS Dispatch</span>
-                <h3 className="font-display text-xl font-bold">Notify {smsModalOrder.customer?.name}</h3>
-              </div>
-              <button
-                onClick={() => setSmsModalOrder(null)}
-                className="grid size-8 place-items-center rounded-full bg-slate-100 text-slate-600 hover:bg-slate-200"
-              >
-                ✕
-              </button>
-            </div>
-
-            <form className="mt-5 space-y-4" onSubmit={handleSendSms}>
-              <div className="rounded-2xl bg-canvas p-3 text-xs space-y-1">
-                <p><strong>Order:</strong> {smsModalOrder.order_number}</p>
-                <p><strong>Recipient Phone:</strong> {smsModalOrder.customer?.phone}</p>
-                <p><strong>Service:</strong> {smsModalOrder.service?.name} (₱{Number(smsModalOrder.total_amount).toFixed(2)})</p>
-              </div>
-
-              <div>
-                <label className="text-xs font-bold text-muted uppercase">SMS Message Content</label>
-                <textarea
-                  rows={4}
-                  className="mt-1.5 w-full rounded-2xl border border-line p-3 text-sm outline-none transition focus:border-brand focus:ring-2 focus:ring-brand/15"
-                  value={customSmsText}
-                  onChange={(e) => setCustomSmsText(e.target.value)}
-                  required
-                />
-              </div>
-
-              {/* Quick Template buttons */}
-              <div>
-                <p className="text-xs text-muted mb-1 font-semibold">Quick Templates:</p>
-                <div className="flex flex-wrap gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setCustomSmsText(
-                        `SyncWash: Great news ${smsModalOrder.customer?.name}! Order ${smsModalOrder.order_number} is READY FOR PICKUP. Total: ₱${Number(smsModalOrder.total_amount).toFixed(2)}. See you!`
-                      )
-                    }
-                    className="rounded-xl border border-line bg-white px-2.5 py-1 text-xs hover:bg-slate-50"
-                  >
-                    🎉 Ready for Pickup
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setCustomSmsText(
-                        `SyncWash: Hi ${smsModalOrder.customer?.name}, friendly reminder that order ${smsModalOrder.order_number} is ready and waiting for your pickup.`
-                      )
-                    }
-                    className="rounded-xl border border-line bg-white px-2.5 py-1 text-xs hover:bg-slate-50"
-                  >
-                    ⏰ Pickup Reminder
-                  </button>
-                </div>
-              </div>
-
-              <div className="flex justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setSmsModalOrder(null)}
-                  className="rounded-2xl border border-line px-4 py-2.5 text-xs font-bold"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={isSendingSms}
-                  className="rounded-2xl bg-brand px-6 py-2.5 text-xs font-bold text-white shadow-button transition hover:bg-brand-dark disabled:opacity-60"
-                >
-                  {isSendingSms ? "Sending SMS..." : "Send SMS Notification"}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
     </div>
   )
 }

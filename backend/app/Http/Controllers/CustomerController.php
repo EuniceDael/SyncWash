@@ -25,15 +25,23 @@ class CustomerController extends Controller
             });
         }
 
-        return $query->limit(100)->get();
+        $customers = $query->limit(100)->get();
+
+        if ($request->user()->role === 'staff') {
+            $customers->each(fn (User $customer) => $customer->makeHidden('plain_password'));
+        }
+
+        return $customers;
     }
 
-    public function show(User $customer)
+    public function show(Request $request, User $customer)
     {
         abort_unless($customer->role === 'customer', 404);
 
         $customer->load([
             'customerOrders.service',
+            'customerOrders.services',
+            'customerOrders.addons',
             'customerOrders.handler:id,name',
             'customerOrders.statusLogs',
             'customerNotifications' => fn ($q) => $q->latest()->limit(20),
@@ -41,6 +49,10 @@ class CustomerController extends Controller
 
         $customer->orders_count = $customer->customerOrders()->count();
         $customer->total_spent = (float) $customer->customerOrders()->sum('total_amount');
+
+        if ($request->user()->role === 'staff') {
+            $customer->makeHidden('plain_password');
+        }
 
         return response()->json($customer);
     }
@@ -66,6 +78,10 @@ class CustomerController extends Controller
             'must_change_password' => true,
             'registered_by'        => $request->user()->id,
         ]);
+
+        if ($request->user()->role === 'staff') {
+            $customer->makeHidden('plain_password');
+        }
 
         return response()->json($customer, 201);
     }
@@ -94,6 +110,10 @@ class CustomerController extends Controller
 
         $customer->update($updateData);
 
+        if ($request->user()->role === 'staff') {
+            $customer->makeHidden('plain_password');
+        }
+
         return response()->json($customer);
     }
 
@@ -102,7 +122,6 @@ class CustomerController extends Controller
         abort_unless($customer->role === 'customer', 404);
 
         DB::transaction(function () use ($customer) {
-            // Delete related notifications, status logs, and orders
             $orderIds = Order::where('customer_id', $customer->id)->pluck('id');
             OrderStatusLog::whereIn('order_id', $orderIds)->delete();
             CustomerNotification::where('customer_id', $customer->id)->delete();

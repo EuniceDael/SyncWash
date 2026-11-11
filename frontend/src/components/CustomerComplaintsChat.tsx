@@ -351,7 +351,11 @@ export default function CustomerComplaintsChat({
                       <option value="">No specific order / General inquiry</option>
                       {orders.map((o) => (
                         <option key={o.id} value={o.id}>
-                          Order #{o.order_number} ({o.service?.name} · {o.status.toUpperCase()})
+                          Order #{o.order_number} ({o.services?.length
+                            ? o.services.map((service) => service.name).join(" + ")
+                            : o.service?.name}{o.addons?.length
+                              ? ` · ${o.addons.map((addon) => `${addon.name} (${addon.pivot?.quantity ?? 1} pcs)`).join(", ")}`
+                              : ""} · {o.status.toUpperCase()})
                         </option>
                       ))}
                     </select>

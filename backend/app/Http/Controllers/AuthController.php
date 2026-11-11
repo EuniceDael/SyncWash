@@ -8,10 +8,6 @@ use Illuminate\Support\Facades\Hash;
 
 class AuthController extends Controller
 {
-    /**
-     * Unified login supporting either Username (name) or Phone number.
-     * Accepts either 'login' or 'phone' in the request payload.
-     */
     public function login(Request $request)
     {
         $request->validate([
@@ -22,7 +18,6 @@ class AuthController extends Controller
 
         $loginInput = trim($request->input('login') ?? $request->input('phone') ?? '');
 
-        // Look up by phone number OR username (name)
         $user = User::where('phone', $loginInput)
             ->orWhere('name', $loginInput)
             ->first();

@@ -10,6 +10,7 @@ use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 
 class OrderController extends Controller
 {
@@ -24,6 +25,8 @@ class OrderController extends Controller
         $query = Order::with([
             'customer:id,name,phone,address',
             'service:id,name,price_per_kg',
+            'services:id,name,price_per_kg,type',
+            'addons:id,name,price_per_kg,type',
             'handler:id,name',
             'statusLogs.changer:id,name',
             'notifications' => fn ($q) => $q->latest()->limit(5),
@@ -67,50 +70,83 @@ class OrderController extends Controller
     {
         $data = $request->validate([
             'customer_id'  => ['required', 'exists:users,id'],
-            'service_id'   => ['required', 'exists:services,id'],
+            'service_ids'  => ['required', 'array', 'min:1', 'max:2'],
+            'service_ids.*' => ['required', 'integer', 'distinct', 'exists:services,id'],
+            'addons' => ['nullable', 'array'],
+            'addons.*.service_id' => ['required', 'integer', 'distinct', 'exists:services,id'],
+            'addons.*.quantity' => ['required', 'integer', 'min:1', 'max:100'],
             'weight_kg'    => ['required', 'numeric', 'min:0.5', 'max:500'],
             'notes'        => ['nullable', 'string', 'max:500'],
-            'status'       => ['nullable', Rule::in(Order::STATUSES)],
         ]);
 
-        $service = Service::findOrFail($data['service_id']);
+        $services = Service::whereIn('id', $data['service_ids'])
+            ->where('type', 'service')
+            ->where('is_active', true)
+            ->get();
+        if ($services->count() !== count($data['service_ids'])) {
+            throw ValidationException::withMessages([
+                'service_ids' => 'Choose one or two active laundry services.',
+            ]);
+        }
+
+        if ($services->filter(fn (Service $service) => str_starts_with(strtolower($service->name), 'dry'))->count() > 1) {
+            throw ValidationException::withMessages([
+                'service_ids' => 'Choose only one dry service option per order.',
+            ]);
+        }
+
+        $addonItems = collect($data['addons'] ?? []);
+        $addons = Service::whereIn('id', $addonItems->pluck('service_id'))
+            ->where('type', 'addon')
+            ->where('is_active', true)
+            ->get();
+        if ($addons->count() !== $addonItems->count()) {
+            throw ValidationException::withMessages([
+                'addons' => 'Choose only active laundry add-ons.',
+            ]);
+        }
+
         $customer = User::findOrFail($data['customer_id']);
-        $initialStatus = $data['status'] ?? 'received';
+        $initialStatus = 'received';
 
-        $totalAmount = round($service->price_per_kg * $data['weight_kg'], 2);
+        $serviceTotal = $services->sum('price_per_kg');
+        $addonTotal = $addonItems->sum(function ($item) use ($addons) {
+            $addon = $addons->firstWhere('id', $item['service_id']);
 
-        $order = Order::create([
-            'customer_id'  => $customer->id,
-            'handled_by'   => $request->user()->id,
-            'service_id'   => $service->id,
-            'weight_kg'    => $data['weight_kg'],
-            'total_amount' => $totalAmount,
-            'status'       => $initialStatus,
-            'notes'        => $data['notes'] ?? null,
-        ]);
+            return $addon->price_per_kg * $item['quantity'];
+        });
+        $totalAmount = round($serviceTotal + $addonTotal, 2);
 
-        // Record initial status log
-        OrderStatusLog::create([
-            'order_id'   => $order->id,
-            'status'     => $initialStatus,
-            'changed_by' => $request->user()->id,
-        ]);
+        $order = DB::transaction(function () use ($data, $request, $customer, $services, $addonItems, $totalAmount, $initialStatus) {
+            $order = Order::create([
+                'customer_id'  => $customer->id,
+                'handled_by'   => $request->user()->id,
+                'service_id'   => $services->first()->id,
+                'weight_kg'    => $data['weight_kg'],
+                'total_amount' => $totalAmount,
+                'status'       => $initialStatus,
+                'notes'        => $data['notes'] ?? null,
+            ]);
 
-        // Send Initial SMS Notification to Customer
-        $smsMessage = "Hi {$customer->name}, your laundry order {$order->order_number} ({$service->name}, {$order->weight_kg}kg) has been received by SyncWash. Total: ₱" . number_format($totalAmount, 2) . ". We will notify you when it's ready!";
-        
-        CustomerNotification::create([
-            'order_id'    => $order->id,
-            'customer_id' => $customer->id,
-            'phone'       => $customer->phone,
-            'message'     => $smsMessage,
-            'status'      => 'sent',
-            'sent_at'     => now(),
-        ]);
+            $order->services()->sync($services->modelKeys());
+            $order->addons()->sync($addonItems->mapWithKeys(fn ($item) => [
+                $item['service_id'] => ['quantity' => $item['quantity']],
+            ])->all());
+
+            OrderStatusLog::create([
+                'order_id'   => $order->id,
+                'status'     => $initialStatus,
+                'changed_by' => $request->user()->id,
+            ]);
+
+            return $order;
+        });
 
         return response()->json($order->load([
             'customer:id,name,phone,address',
             'service:id,name,price_per_kg',
+            'services:id,name,price_per_kg,type',
+            'addons:id,name,price_per_kg,type',
             'handler:id,name',
             'statusLogs.changer:id,name',
             'notifications',
@@ -130,6 +166,8 @@ class OrderController extends Controller
         return $order->load([
             'customer:id,name,phone,address',
             'service:id,name,price_per_kg',
+            'services:id,name,price_per_kg,type',
+            'addons:id,name,price_per_kg,type',
             'handler:id,name',
             'statusLogs.changer:id,name',
             'notifications' => fn ($q) => $q->latest(),
@@ -137,7 +175,7 @@ class OrderController extends Controller
     }
 
     /**
-     * Advance / change order status and trigger automated SMS notification.
+     * Advance an order through the processing stages and record its completion notice.
      */
     public function updateStatus(Request $request, Order $order)
     {
@@ -146,74 +184,79 @@ class OrderController extends Controller
         ]);
 
         $newStatus = $data['status'];
-        $previousStatus = $order->status;
+        $statusIndex = array_search($order->status, Order::STATUSES, true);
+        $nextStatus = $statusIndex === false ? null : (Order::STATUSES[$statusIndex + 1] ?? null);
+        if ($newStatus !== $nextStatus) {
+            throw ValidationException::withMessages([
+                'status' => 'Orders must move through each processing stage in sequence.',
+            ]);
+        }
 
+        return $this->saveOrderStatus($request, $order, $newStatus);
+    }
+
+    /**
+     * Manually edit an order status without using the sequential progress action.
+     */
+    public function editStatus(Request $request, Order $order)
+    {
+        $data = $request->validate([
+            'status' => ['required', Rule::in(Order::STATUSES)],
+        ]);
+
+        if ($data['status'] === $order->status) {
+            throw ValidationException::withMessages([
+                'status' => 'Choose a different status to save an edit.',
+            ]);
+        }
+
+        return $this->saveOrderStatus($request, $order, $data['status']);
+    }
+
+    private function saveOrderStatus(Request $request, Order $order, string $newStatus)
+    {
         $updateData = ['status' => $newStatus];
         if ($newStatus === 'picked_up') {
             $updateData['picked_up_at'] = now();
+        } elseif ($order->status === 'picked_up') {
+            $updateData['picked_up_at'] = null;
         }
 
-        $order->update($updateData);
+        DB::transaction(function () use ($request, $order, $updateData, $newStatus) {
+            $order->update($updateData);
 
-        // Record log
-        OrderStatusLog::create([
-            'order_id'   => $order->id,
-            'status'     => $newStatus,
-            'changed_by' => $request->user()->id,
-        ]);
+            OrderStatusLog::create([
+                'order_id'   => $order->id,
+                'status'     => $newStatus,
+                'changed_by' => $request->user()->id,
+            ]);
 
-        // Draft SMS Notification according to status
-        $customer = $order->customer;
-        $orderNum = $order->order_number;
+            if ($newStatus === 'done' && ! $order->notifications()
+                ->where('message', 'like', '%complete and ready for pickup%')
+                ->exists()) {
+                $customer = $order->customer;
+                $smsMessage = "SyncWash: Hi {$customer->name}, your laundry order {$order->order_number} is complete and ready for pickup. Total: ₱"
+                    . number_format((float) $order->total_amount, 2) . '.';
 
-        $smsMessage = match ($newStatus) {
-            'washing'   => "SyncWash Update: Hi {$customer->name}, your laundry order {$orderNum} is now being WASHED.",
-            'rinsing'   => "SyncWash Update: Hi {$customer->name}, order {$orderNum} is now undergoing RINSING cycle.",
-            'spinning'  => "SyncWash Update: Hi {$customer->name}, order {$orderNum} is now in the SPINNING stage.",
-            'drying'    => "SyncWash Update: Hi {$customer->name}, order {$orderNum} is now in the DRYER.",
-            'folding'   => "SyncWash Update: Hi {$customer->name}, your clean clothes for order {$orderNum} are now being FOLDED.",
-            'done'      => "🎉 SyncWash Alert: Great news {$customer->name}! Your laundry order {$orderNum} is DONE and READY FOR PICKUP! Total amount: ₱" . number_format($order->total_amount, 2) . ". Please present this message upon pickup.",
-            'picked_up' => "SyncWash: Thank you {$customer->name}! Order {$orderNum} has been successfully picked up. We look forward to serving you again!",
-            default     => "SyncWash Update: Your order {$orderNum} status is now: " . ucfirst($newStatus),
-        };
-
-        CustomerNotification::create([
-            'order_id'    => $order->id,
-            'customer_id' => $customer->id,
-            'phone'       => $customer->phone,
-            'message'     => $smsMessage,
-            'status'      => 'sent',
-            'sent_at'     => now(),
-        ]);
+                CustomerNotification::create([
+                    'order_id'    => $order->id,
+                    'customer_id' => $customer->id,
+                    'phone'       => $customer->phone,
+                    'message'     => $smsMessage,
+                    'status'      => 'pending',
+                ]);
+            }
+        });
 
         return response()->json($order->load([
             'customer:id,name,phone,address',
             'service:id,name,price_per_kg',
+            'services:id,name,price_per_kg,type',
+            'addons:id,name,price_per_kg,type',
             'handler:id,name',
             'statusLogs.changer:id,name',
             'notifications' => fn ($q) => $q->latest(),
         ]));
-    }
-
-    /**
-     * Send Custom SMS Notification for an order
-     */
-    public function sendCustomSms(Request $request, Order $order)
-    {
-        $data = $request->validate([
-            'message' => ['required', 'string', 'max:500'],
-        ]);
-
-        $notification = CustomerNotification::create([
-            'order_id'    => $order->id,
-            'customer_id' => $order->customer_id,
-            'phone'       => $order->customer->phone,
-            'message'     => $data['message'],
-            'status'      => 'sent',
-            'sent_at'     => now(),
-        ]);
-
-        return response()->json($notification, 201);
     }
 
     /**
@@ -237,17 +280,31 @@ class OrderController extends Controller
         $thisWeekSales = (float) Order::whereBetween('created_at', [now()->startOfWeek(), now()->endOfWeek()])
             ->sum('total_amount');
 
-        // Sales and orders grouped by service
-        $salesByService = Service::withSum('orders', 'total_amount')
-            ->withCount('orders')
+        // Attribute each service's own rate to it when an order contains multiple services.
+        $serviceSales = DB::table('order_services')
+            ->join('orders', 'orders.id', '=', 'order_services.order_id')
+            ->join('services', 'services.id', '=', 'order_services.service_id')
+            ->where('services.type', 'service')
+            ->select(
+                'services.id',
+                DB::raw('count(distinct orders.id) as orders_count'),
+                DB::raw('sum(services.price_per_kg) as total_sales')
+            )
+            ->groupBy('services.id')
+            ->get()
+            ->keyBy('id');
+
+        $salesByService = Service::where('type', 'service')
             ->get(['id', 'name', 'price_per_kg'])
-            ->map(function ($s) {
+            ->map(function ($s) use ($serviceSales) {
+                $sales = $serviceSales->get($s->id);
+
                 return [
                     'id'           => $s->id,
                     'name'         => $s->name,
                     'price_per_kg' => (float) $s->price_per_kg,
-                    'orders_count' => $s->orders_count,
-                    'total_sales'  => (float) ($s->orders_sum_total_amount ?? 0),
+                    'orders_count' => (int) ($sales->orders_count ?? 0),
+                    'total_sales'  => (float) ($sales->total_sales ?? 0),
                 ];
             });
 
@@ -257,7 +314,13 @@ class OrderController extends Controller
             ->get();
 
         // Recent 15 orders with customer & service
-        $recentOrders = Order::with(['customer:id,name,phone', 'service:id,name', 'handler:id,name'])
+        $recentOrders = Order::with([
+            'customer:id,name,phone',
+            'service:id,name',
+            'services:id,name,price_per_kg,type',
+            'addons:id,name,price_per_kg,type',
+            'handler:id,name',
+        ])
             ->latest()
             ->limit(15)
             ->get();

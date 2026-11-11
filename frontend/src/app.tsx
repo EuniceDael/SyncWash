@@ -167,7 +167,7 @@ function CustomerDashboardView({ user }: { user: AuthUser }) {
             onClick={() => setCustomerTab("complaints")}
             className="flex items-center gap-1.5 rounded-2xl border border-purple-200 bg-purple-50 px-4 py-2 text-xs font-bold text-brand hover:bg-purple-100 transition"
           >
-            <span>👕 Missing clothes? Chat with Staff</span>
+            <span>Missing clothes? Chat with Staff</span>
             <span>→</span>
           </button>
         )}
@@ -195,17 +195,19 @@ function CustomerDashboardView({ user }: { user: AuthUser }) {
                       Your clothes are in the {activeOrder.status} cycle.
                     </h2>
                     <p className="mt-2 text-sm text-indigo-100">
-                      Service: {activeOrder.service?.name} ({activeOrder.weight_kg} kg) · Total: ₱{Number(activeOrder.total_amount).toFixed(2)}
+                      Services: {activeOrder.services?.length
+                        ? activeOrder.services.map((service) => service.name).join(" + ")
+                        : activeOrder.service?.name} ({activeOrder.weight_kg} kg)
+                      {activeOrder.addons?.length ? ` · Add-ons: ${activeOrder.addons.map((addon) => `${addon.name} (${addon.pivot?.quantity ?? 1} pcs)`).join(", ")}` : ""}
+                      {" · "}Total: ₱{Number(activeOrder.total_amount).toFixed(2)}
                     </p>
 
                     {/* Status Pills */}
                     <div className="mt-8 flex items-center">
-                      {["Received", "Washing", "Drying", "Ready"].map((label, index) => {
-                        const isPassed =
-                          (index === 0 && ["received", "washing", "rinsing", "spinning", "drying", "folding", "done", "picked_up"].includes(activeOrder.status)) ||
-                          (index === 1 && ["washing", "rinsing", "spinning", "drying", "folding", "done", "picked_up"].includes(activeOrder.status)) ||
-                          (index === 2 && ["drying", "folding", "done", "picked_up"].includes(activeOrder.status)) ||
-                          (index === 3 && ["done", "picked_up"].includes(activeOrder.status))
+                      {["Received", "Wash", "Rinse", "Spin", "Dry", "Folding", "Complete"].map((label, index) => {
+                        const statusStage = ["received", "washing", "rinsing", "spinning", "drying", "folding", "done", "picked_up"]
+                          .indexOf(activeOrder.status)
+                        const isPassed = index <= statusStage
 
                         return (
                           <div className="flex flex-1 items-center last:flex-none" key={label}>
@@ -221,7 +223,7 @@ function CustomerDashboardView({ user }: { user: AuthUser }) {
                                 {label}
                               </span>
                             </div>
-                            {index < 3 && (
+                            {index < 6 && (
                               <span className={`mb-6 h-px flex-1 ${isPassed ? "bg-white" : "bg-indigo-300"}`} />
                             )}
                           </div>
@@ -278,82 +280,7 @@ function CustomerDashboardView({ user }: { user: AuthUser }) {
 
             <Pricing />
           </div>
-
-          {/* Pickup Planning Panel */}
-          <aside className="rounded-4xl border border-line bg-white p-6 shadow-card sm:p-7">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-sm font-semibold text-brand">QUICK SCHEDULE</p>
-                <h2 className="mt-1 font-display text-2xl font-bold tracking-tight">Plan a pickup</h2>
-              </div>
-              <div className="grid size-11 place-items-center rounded-2xl bg-brand-soft text-brand">
-                <Icon name="calendar" />
-              </div>
-            </div>
-
-            <p className="mt-7 text-sm font-semibold">Pickup day</p>
-            <div className="mt-3 grid grid-cols-4 gap-2">
-              {days.map((item, index) => (
-                <button
-                  key={item.date}
-                  onClick={() => setDay(index)}
-                  className={`day-card ${day === index ? "day-card-active" : ""}`}
-                >
-                  <span className="text-xs">{item.day}</span>
-                  <span className="mt-1 font-display text-lg font-bold">{item.date}</span>
-                </button>
-              ))}
-            </div>
-
-            <div className="mt-6">
-              <p className="text-sm font-semibold">Time window</p>
-              <button className="mt-3 flex w-full items-center gap-3 rounded-2xl border border-line px-4 py-3.5 text-left">
-                <Icon name="clock" className="size-5 text-brand" />
-                <span className="text-sm font-semibold">6:00pm – 8:00pm</span>
-                <Icon name="chevron" className="ml-auto size-4 rotate-90 text-muted" />
-              </button>
-            </div>
-
-            <div className="mt-6 flex items-center justify-between rounded-2xl bg-canvas p-4">
-              <div>
-                <p className="text-sm font-semibold">Number of bags</p>
-                <p className="mt-1 text-xs text-muted">Around 15 lb each</p>
-              </div>
-              <div className="flex items-center gap-3">
-                <button
-                  aria-label="Remove a bag"
-                  onClick={() => setBags(Math.max(1, bags - 1))}
-                  className="count-button"
-                >
-                  <Icon name="minus" className="size-4" />
-                </button>
-                <span className="w-4 text-center font-bold">{bags}</span>
-                <button
-                  aria-label="Add a bag"
-                  onClick={() => setBags(bags + 1)}
-                  className="count-button"
-                >
-                  <Icon name="plus" className="size-4" />
-                </button>
-              </div>
-            </div>
-
-            <button
-              onClick={() => setScheduled(true)}
-              className="mt-6 flex w-full items-center justify-center gap-2 rounded-2xl bg-brand py-4 text-sm font-bold text-white shadow-button transition hover:-translate-y-0.5 hover:bg-brand-dark"
-            >
-              {scheduled ? (
-                <>
-                  <Icon name="check" className="size-4" /> Pickup scheduled
-                </>
-              ) : (
-                <>
-                  Continue to schedule <Icon name="chevron" className="size-4" />
-                </>
-              )}
-            </button>
-            <p className="mt-4 text-center text-xs text-muted">Free pickup and delivery on orders over ₱500</p>
-          </aside>
+ 
         </div>
       )}
     </div>
