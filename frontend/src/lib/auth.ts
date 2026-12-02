@@ -53,8 +53,18 @@ export type CustomerNotification = {
   phone: string
   message: string
   status: "pending" | "sent" | "failed"
-  sent_at: string
+  provider?: string | null
+  provider_message_id?: string | null
+  error_message?: string | null
+  sent_at: string | null
   created_at: string
+}
+
+export type SmsGatewayStatus = {
+  provider: string
+  enabled: boolean
+  configured: boolean
+  sender_name: string | null
 }
 
 export type LaundryOrder = {
@@ -291,6 +301,15 @@ export async function sendOrderSms(orderId: number, message: string) {
     { message },
     { headers: { Authorization: `Bearer ${token}` } }
   )
+  return data
+}
+
+/** SMS Gateway configuration status (Staff & Admin) */
+export async function getSmsStatus() {
+  const token = getToken()
+  const { data } = await api.get<SmsGatewayStatus>("/sms/status", {
+    headers: { Authorization: `Bearer ${token}` },
+  })
   return data
 }
 

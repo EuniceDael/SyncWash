@@ -140,7 +140,7 @@ export default function Login({ onSubmit }: LoginProps) {
               className="mt-2 w-full rounded-2xl border border-line px-4 py-3.5 font-normal outline-none transition focus:border-brand focus:ring-2 focus:ring-brand/15"
               id="login-field"
               name="login"
-              placeholder="e.g. OwnerDirk, StaffJames, or 09XXXXXXXXX"
+              placeholder="username or phone number"
               required
               type="text"
             />

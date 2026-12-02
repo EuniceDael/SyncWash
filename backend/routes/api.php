@@ -42,6 +42,7 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::post('/orders', [OrderController::class, 'store']);
         Route::patch('/orders/{order}/status', [OrderController::class, 'updateStatus']);
         Route::post('/orders/{order}/sms', [OrderController::class, 'sendCustomSms']);
+        Route::get('/sms/status', [OrderController::class, 'smsStatus']);
     });
 
     // Owner only: Sales Tracking, Staff CRUD, System Oversight

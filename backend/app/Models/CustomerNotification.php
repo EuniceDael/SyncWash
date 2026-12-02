@@ -13,6 +13,9 @@ class CustomerNotification extends Model
         'phone',
         'message',
         'status',
+        'provider',
+        'provider_message_id',
+        'error_message',
         'sent_at',
     ];
 

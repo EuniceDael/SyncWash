@@ -6,6 +6,7 @@ import {
   LaundryOrder,
   LaundryService,
   OrderStatus,
+  SmsGatewayStatus,
   createCustomer,
   createOrder,
   getApiErrorMessage,
@@ -13,6 +14,7 @@ import {
   getCustomers,
   getOrders,
   getServices,
+  getSmsStatus,
   sendOrderSms,
   updateCustomer,
   updateOrderStatus,
@@ -123,6 +125,7 @@ export default function StaffDashboard({ user }: { user: AuthUser }) {
   const [smsModalOrder, setSmsModalOrder] = useState<LaundryOrder | null>(null)
   const [customSmsText, setCustomSmsText] = useState("")
   const [isSendingSms, setIsSendingSms] = useState(false)
+  const [smsStatus, setSmsStatus] = useState<SmsGatewayStatus | null>(null)
 
   // Customer Profile modal state
   const [viewCustomer, setViewCustomer] = useState<AuthUser | null>(null)
@@ -158,14 +161,18 @@ export default function StaffDashboard({ user }: { user: AuthUser }) {
   async function loadAllData() {
     setIsLoading(true)
     try {
-      const [ordersData, customersData, servicesData] = await Promise.all([
+      const [ordersData, customersData, servicesData, smsGatewayData] = await Promise.all([
         getOrders(),
         getCustomers(),
         getServices(),
+        getSmsStatus().catch(() => null),
       ])
       setOrders(ordersData)
       setCustomers(customersData)
       setServices(servicesData)
+      if (smsGatewayData) {
+        setSmsStatus(smsGatewayData)
+      }
       if (servicesData.length > 0 && newServiceId === "") {
         setNewServiceId(servicesData[0].id)
       }
@@ -185,12 +192,28 @@ export default function StaffDashboard({ user }: { user: AuthUser }) {
 
   // Handle Order Status Advance / Change
   async function handleStatusChange(orderId: number, nextStatus: OrderStatus) {
+    const previousOrder = orders.find((o) => o.id === orderId)
     try {
       const updated = await updateOrderStatus(orderId, nextStatus)
       setOrders((prev) => prev.map((o) => (o.id === orderId ? updated : o)))
-      showAlert(
-        `Order ${updated.order_number} status updated to "${STATUS_CONFIG[nextStatus].label}". Automated SMS sent to customer!`
-      )
+
+      if (nextStatus === "done" && previousOrder?.status !== "done") {
+        const latestSms = updated.notifications?.[0]
+        if (latestSms?.status === "sent") {
+          showAlert(
+            `Order ${updated.order_number} marked Ready for Pickup. Real SMS sent to ${updated.customer?.phone}!`
+          )
+        } else if (latestSms?.status === "failed") {
+          showAlert(
+            `Order ${updated.order_number} marked Ready for Pickup, but SMS failed: ${latestSms.error_message || "Check SMS gateway configuration."}`,
+            true
+          )
+        } else {
+          showAlert(`Order ${updated.order_number} status updated to "${STATUS_CONFIG[nextStatus].label}".`)
+        }
+      } else {
+        showAlert(`Order ${updated.order_number} status updated to "${STATUS_CONFIG[nextStatus].label}".`)
+      }
     } catch (err) {
       showAlert(getApiErrorMessage(err), true)
     }
@@ -203,10 +226,17 @@ export default function StaffDashboard({ user }: { user: AuthUser }) {
 
     setIsSendingSms(true)
     try {
-      await sendOrderSms(smsModalOrder.id, customSmsText.trim())
-      showAlert(`SMS successfully dispatched to ${smsModalOrder.customer?.name} (${smsModalOrder.customer?.phone})`)
-      setCustomSmsText("")
-      setSmsModalOrder(null)
+      const notification = await sendOrderSms(smsModalOrder.id, customSmsText.trim())
+      if (notification.status === "sent") {
+        showAlert(`SMS successfully sent to ${smsModalOrder.customer?.name} (${smsModalOrder.customer?.phone}).`)
+        setCustomSmsText("")
+        setSmsModalOrder(null)
+      } else {
+        showAlert(
+          `SMS failed to send to ${smsModalOrder.customer?.phone}: ${notification.error_message || "Please check SMS gateway configuration."}`,
+          true
+        )
+      }
       loadAllData()
     } catch (err) {
       showAlert(getApiErrorMessage(err), true)
@@ -234,7 +264,7 @@ export default function StaffDashboard({ user }: { user: AuthUser }) {
       })
 
       showAlert(
-        `Order ${created.order_number} successfully recorded for ${created.customer?.name}! Total: ₱${Number(created.total_amount).toFixed(2)}. SMS notification dispatched!`
+        `Order ${created.order_number} recorded for ${created.customer?.name}! Total: ₱${Number(created.total_amount).toFixed(2)}. SMS will auto-send when marked Ready for Pickup.`
       )
       setNewWeight("")
       setNewNotes("")
@@ -338,7 +368,7 @@ export default function StaffDashboard({ user }: { user: AuthUser }) {
     })
   })
   allNotifications.sort(
-    (a, b) => new Date(b.created_at || b.sent_at).getTime() - new Date(a.created_at || a.sent_at).getTime()
+    (a, b) => new Date(b.created_at || b.sent_at || 0).getTime() - new Date(a.created_at || a.sent_at || 0).getTime()
   )
 
   // Real-time price calculation for New Order form
@@ -598,11 +628,17 @@ export default function StaffDashboard({ user }: { user: AuthUser }) {
 
                       <div className="flex items-center gap-2">
                         {order.notifications && order.notifications.length > 0 ? (
-                          <span className="font-semibold text-emerald-700">
-                            ✓ {order.notifications.length} SMS sent (Latest: {order.notifications[0].message.slice(0, 45)}...)
-                          </span>
+                          order.notifications[0].status === "failed" ? (
+                            <span className="font-semibold text-red-600">
+                              ✕ SMS failed ({order.notifications[0].error_message || "Check SMS logs"})
+                            </span>
+                          ) : (
+                            <span className="font-semibold text-emerald-700">
+                              ✓ {order.notifications.length} SMS sent (Latest: {order.notifications[0].message.slice(0, 45)}...)
+                            </span>
+                          )
                         ) : (
-                          <span>No SMS dispatched yet</span>
+                          <span>SMS will send when marked Ready for Pickup</span>
                         )}
                       </div>
                     </div>
@@ -727,7 +763,7 @@ export default function StaffDashboard({ user }: { user: AuthUser }) {
             </div>
 
             <div className="rounded-2xl bg-amber-50 p-4 text-xs font-medium text-amber-900 border border-amber-200">
-              ⚡ Submitting this order will automatically generate a tracking number (SW-...) and dispatch an SMS receipt to the customer's phone!
+              ⚡ Submitting this order will generate a tracking number (SW-...). A real SMS will automatically be sent to the customer's number once the order is marked Ready for Pickup.
             </div>
 
             <button
@@ -735,7 +771,7 @@ export default function StaffDashboard({ user }: { user: AuthUser }) {
               disabled={isSubmittingOrder}
               className="w-full rounded-2xl bg-brand py-4 font-display text-sm font-bold text-white shadow-button transition hover:bg-brand-dark disabled:opacity-60"
             >
-              {isSubmittingOrder ? "Recording Order & Sending SMS..." : "Record Order & Notify Customer via SMS"}
+              {isSubmittingOrder ? "Recording Order..." : "Record Laundry Order"}
             </button>
           </form>
         </div>
@@ -874,26 +910,44 @@ export default function StaffDashboard({ user }: { user: AuthUser }) {
           ========================================================================= */}
       {activeTab === "sms_center" && (
         <div className="rounded-4xl border border-line bg-white p-7 shadow-card sm:p-9">
-          <div className="flex items-center justify-between border-b border-line pb-5">
-            <div>
-              <h2 className="font-display text-2xl font-bold">SMS Notifications Dispatch Center</h2>
-              <p className="mt-1 text-sm text-muted">
-                Real-time log of all automatic and custom SMS text messages sent to customers.
-              </p>
-            </div>
-            <span className="rounded-full bg-emerald-100 px-3 py-1 text-xs font-bold text-emerald-800">
-              ✓ Service Active
-            </span>
-          </div>
+          {(() => {
+            const providerLabel =
+              smsStatus?.provider === "traccar"
+                ? "Traccar"
+                : smsStatus?.provider === "textbee"
+                  ? "TextBee"
+                  : smsStatus?.provider === "semaphore"
+                    ? "Semaphore"
+                    : "PhilSMS"
+            return (
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line pb-5">
+                <div>
+                  <h2 className="font-display text-2xl font-bold">SMS Notifications Dispatch Center</h2>
+                  <p className="mt-1 text-sm text-muted">
+                    Real-time log of automatic Ready for Pickup and custom SMS messages via {providerLabel}.
+                  </p>
+                </div>
+                {smsStatus?.configured ? (
+                  <span className="rounded-full bg-emerald-100 px-3 py-1 text-xs font-bold text-emerald-800">
+                    ✓ {providerLabel} Live{smsStatus.sender_name ? ` (${smsStatus.sender_name})` : ""}
+                  </span>
+                ) : (
+                  <span className="rounded-full bg-amber-100 px-3 py-1 text-xs font-bold text-amber-900">
+                    ⚠ {smsStatus && !smsStatus.enabled ? `${providerLabel} Disabled` : `${providerLabel} API Token Not Configured`}
+                  </span>
+                )}
+              </div>
+            )
+          })()}
 
           <div className="mt-6 divide-y divide-line/60">
             {allNotifications.length === 0 ? (
               <p className="py-12 text-center text-sm text-muted">No SMS notifications recorded yet.</p>
             ) : (
               allNotifications.map((notif, index) => (
-                <div key={index} className="flex flex-col gap-2 py-4 sm:flex-row sm:items-center sm:justify-between">
+                <div key={notif.id ?? index} className="flex flex-col gap-2 py-4 sm:flex-row sm:items-center sm:justify-between">
                   <div className="space-y-1">
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <span className="font-bold text-ink">{notif.customer_name || "Customer"}</span>
                       <span className="rounded-md bg-slate-100 px-2 py-0.5 text-xs text-muted">
                         📞 {notif.phone}
@@ -905,14 +959,27 @@ export default function StaffDashboard({ user }: { user: AuthUser }) {
                       )}
                     </div>
                     <p className="text-sm text-slate-700 leading-relaxed font-sans">{notif.message}</p>
+                    {notif.status === "failed" && notif.error_message && (
+                      <p className="text-xs font-medium text-red-600">Error: {notif.error_message}</p>
+                    )}
                   </div>
 
-                  <div className="text-right sm:min-w-[140px]">
-                    <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-bold text-emerald-800">
-                      Dispatched
-                    </span>
+                  <div className="text-right sm:min-w-[160px]">
+                    {notif.status === "sent" ? (
+                      <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-bold text-emerald-800">
+                        Sent{notif.provider_message_id ? ` (#${notif.provider_message_id})` : ""}
+                      </span>
+                    ) : notif.status === "failed" ? (
+                      <span className="rounded-full bg-red-100 px-2.5 py-0.5 text-xs font-bold text-red-700">
+                        Failed
+                      </span>
+                    ) : (
+                      <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-bold text-amber-800">
+                        Pending
+                      </span>
+                    )}
                     <p className="mt-1 text-xs text-muted">
-                      {new Date(notif.created_at || notif.sent_at).toLocaleTimeString([], {
+                      {new Date(notif.created_at || notif.sent_at || Date.now()).toLocaleTimeString([], {
                         hour: "2-digit",
                         minute: "2-digit",
                       })}
@@ -1107,9 +1174,25 @@ export default function StaffDashboard({ user }: { user: AuthUser }) {
                   <p className="py-3 text-xs text-muted">No SMS history recorded.</p>
                 ) : (
                   viewCustomer.customer_notifications.map((n, idx) => (
-                    <div key={idx} className="py-2 text-xs">
-                      <p className="text-slate-800">{n.message}</p>
-                      <p className="mt-0.5 text-muted">{new Date(n.created_at || n.sent_at).toLocaleString()}</p>
+                    <div key={n.id ?? idx} className="py-2 text-xs">
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-slate-800">{n.message}</p>
+                        <span
+                          className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                            n.status === "sent"
+                              ? "bg-emerald-100 text-emerald-800"
+                              : n.status === "failed"
+                              ? "bg-red-100 text-red-700"
+                              : "bg-amber-100 text-amber-800"
+                          }`}
+                        >
+                          {n.status.toUpperCase()}
+                        </span>
+                      </div>
+                      {n.status === "failed" && n.error_message && (
+                        <p className="mt-0.5 text-red-600">Error: {n.error_message}</p>
+                      )}
+                      <p className="mt-0.5 text-muted">{new Date(n.created_at || n.sent_at || Date.now()).toLocaleString()}</p>
                     </div>
                   ))
                 )}
@@ -1164,7 +1247,7 @@ export default function StaffDashboard({ user }: { user: AuthUser }) {
                     type="button"
                     onClick={() =>
                       setCustomSmsText(
-                        `SyncWash: Great news ${smsModalOrder.customer?.name}! Order ${smsModalOrder.order_number} is READY FOR PICKUP. Total: ₱${Number(smsModalOrder.total_amount).toFixed(2)}. See you!`
+                        `SyncWash: Great news ${smsModalOrder.customer?.name}! Order ${smsModalOrder.order_number} is READY FOR PICKUP. Total: PHP ${Number(smsModalOrder.total_amount).toFixed(2)}. See you!`
                       )
                     }
                     className="rounded-xl border border-line bg-white px-2.5 py-1 text-xs hover:bg-slate-50"

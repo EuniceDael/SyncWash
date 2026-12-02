@@ -2,11 +2,11 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\CustomerNotification;
 use App\Models\Order;
 use App\Models\OrderStatusLog;
 use App\Models\Service;
 use App\Models\User;
+use App\Services\SmsService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
@@ -63,7 +63,7 @@ class OrderController extends Controller
     /**
      * Create a new order (Staff & Admin).
      */
-    public function store(Request $request)
+    public function store(Request $request, SmsService $smsService)
     {
         $data = $request->validate([
             'customer_id'  => ['required', 'exists:users,id'],
@@ -96,24 +96,16 @@ class OrderController extends Controller
             'changed_by' => $request->user()->id,
         ]);
 
-        // Send Initial SMS Notification to Customer
-        $smsMessage = "Hi {$customer->name}, your laundry order {$order->order_number} ({$service->name}, {$order->weight_kg}kg) has been received by SyncWash. Total: ₱" . number_format($totalAmount, 2) . ". We will notify you when it's ready!";
-        
-        CustomerNotification::create([
-            'order_id'    => $order->id,
-            'customer_id' => $customer->id,
-            'phone'       => $customer->phone,
-            'message'     => $smsMessage,
-            'status'      => 'sent',
-            'sent_at'     => now(),
-        ]);
+        if ($initialStatus === 'done') {
+            $smsService->sendOrderNotification($order, $this->buildOrderDoneMessage($order));
+        }
 
         return response()->json($order->load([
             'customer:id,name,phone,address',
             'service:id,name,price_per_kg',
             'handler:id,name',
             'statusLogs.changer:id,name',
-            'notifications',
+            'notifications' => fn ($q) => $q->latest(),
         ]), 201);
     }
 
@@ -137,9 +129,9 @@ class OrderController extends Controller
     }
 
     /**
-     * Advance / change order status and trigger automated SMS notification.
+     * Advance / change order status and automatically send real SMS when order is completed ("done").
      */
-    public function updateStatus(Request $request, Order $order)
+    public function updateStatus(Request $request, Order $order, SmsService $smsService)
     {
         $data = $request->validate([
             'status' => ['required', Rule::in(Order::STATUSES)],
@@ -162,29 +154,10 @@ class OrderController extends Controller
             'changed_by' => $request->user()->id,
         ]);
 
-        // Draft SMS Notification according to status
-        $customer = $order->customer;
-        $orderNum = $order->order_number;
-
-        $smsMessage = match ($newStatus) {
-            'washing'   => "SyncWash Update: Hi {$customer->name}, your laundry order {$orderNum} is now being WASHED.",
-            'rinsing'   => "SyncWash Update: Hi {$customer->name}, order {$orderNum} is now undergoing RINSING cycle.",
-            'spinning'  => "SyncWash Update: Hi {$customer->name}, order {$orderNum} is now in the SPINNING stage.",
-            'drying'    => "SyncWash Update: Hi {$customer->name}, order {$orderNum} is now in the DRYER.",
-            'folding'   => "SyncWash Update: Hi {$customer->name}, your clean clothes for order {$orderNum} are now being FOLDED.",
-            'done'      => "🎉 SyncWash Alert: Great news {$customer->name}! Your laundry order {$orderNum} is DONE and READY FOR PICKUP! Total amount: ₱" . number_format($order->total_amount, 2) . ". Please present this message upon pickup.",
-            'picked_up' => "SyncWash: Thank you {$customer->name}! Order {$orderNum} has been successfully picked up. We look forward to serving you again!",
-            default     => "SyncWash Update: Your order {$orderNum} status is now: " . ucfirst($newStatus),
-        };
-
-        CustomerNotification::create([
-            'order_id'    => $order->id,
-            'customer_id' => $customer->id,
-            'phone'       => $customer->phone,
-            'message'     => $smsMessage,
-            'status'      => 'sent',
-            'sent_at'     => now(),
-        ]);
+        // Send real SMS only when transitioning into "done" (Ready for Pickup)
+        if ($newStatus === 'done' && $previousStatus !== 'done') {
+            $smsService->sendOrderNotification($order, $this->buildOrderDoneMessage($order));
+        }
 
         return response()->json($order->load([
             'customer:id,name,phone,address',
@@ -198,22 +171,32 @@ class OrderController extends Controller
     /**
      * Send Custom SMS Notification for an order
      */
-    public function sendCustomSms(Request $request, Order $order)
+    public function sendCustomSms(Request $request, Order $order, SmsService $smsService)
     {
         $data = $request->validate([
             'message' => ['required', 'string', 'max:500'],
         ]);
 
-        $notification = CustomerNotification::create([
-            'order_id'    => $order->id,
-            'customer_id' => $order->customer_id,
-            'phone'       => $order->customer->phone,
-            'message'     => $data['message'],
-            'status'      => 'sent',
-            'sent_at'     => now(),
-        ]);
+        $notification = $smsService->sendOrderNotification($order, $data['message']);
 
         return response()->json($notification, 201);
+    }
+
+    /**
+     * Report SMS gateway configuration status for staff/admin UI.
+     */
+    public function smsStatus(SmsService $smsService)
+    {
+        return response()->json($smsService->status());
+    }
+
+    protected function buildOrderDoneMessage(Order $order): string
+    {
+        $order->loadMissing('customer');
+        $customerName = $order->customer?->name ?? 'Customer';
+        $total = number_format((float) $order->total_amount, 2);
+
+        return "SyncWash Alert: Great news {$customerName}! Your laundry order {$order->order_number} is DONE and READY FOR PICKUP. Total: PHP {$total}. Please present this message upon pickup.";
     }
 
     /**
