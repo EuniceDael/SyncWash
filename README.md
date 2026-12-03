@@ -21,9 +21,9 @@ on load and requires a valid session.
 ## Laundry orders
 
 Staff can select Wash, Dry, or both for an order, with Downy and Fabcon as
-optional per-piece add-ons. Weight is recorded for the order but does not affect
-the price. Service prices are flat rates for the selected options (including
-the selected Dry weight tier); add-on prices are multiplied by piece count.
+optional per-piece add-ons. Each order can use flat-rate pricing or apply
+service rates per kilogram; weight is required only for per-kilogram orders.
+Add-on prices are multiplied by piece count.
 Orders move through Received, Washing, Rinsing, Spinning, Drying, Folding,
 Complete, and Picked Up in sequence.
 A completion notice is recorded only when an order reaches Complete.

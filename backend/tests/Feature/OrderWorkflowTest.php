@@ -110,6 +110,74 @@ class OrderWorkflowTest extends TestCase
             ->assertJsonValidationErrors('status');
     }
 
+    public function test_per_kg_order_requires_weight_and_multiplies_service_rates(): void
+    {
+        $staff = User::create([
+            'name' => 'Laundry Staff',
+            'phone' => '09123456780',
+            'password' => 'password123',
+            'role' => 'staff',
+            'is_active' => true,
+        ]);
+        $customer = User::create([
+            'name' => 'Laundry Customer',
+            'phone' => '09123456789',
+            'password' => 'password123',
+            'role' => 'customer',
+            'is_active' => true,
+        ]);
+        $wash = Service::create(['name' => 'Wash', 'price_per_kg' => 70, 'type' => 'service']);
+        $dry = Service::create(['name' => 'Dry (1-5kg)', 'price_per_kg' => 75, 'type' => 'service']);
+
+        Sanctum::actingAs($staff);
+
+        $this->postJson('/api/orders', [
+            'customer_id' => $customer->id,
+            'service_ids' => [$wash->id],
+            'pricing_mode' => 'per_kg',
+        ])->assertUnprocessable()->assertJsonValidationErrors('weight_kg');
+
+        $this->postJson('/api/orders', [
+            'customer_id' => $customer->id,
+            'service_ids' => [$wash->id, $dry->id],
+            'pricing_mode' => 'per_kg',
+            'weight_kg' => 2.5,
+        ])->assertCreated()
+            ->assertJsonPath('pricing_mode', 'per_kg')
+            ->assertJsonPath('weight_kg', '2.50')
+            ->assertJsonPath('total_amount', '362.50');
+    }
+
+    public function test_flat_rate_order_does_not_require_weight(): void
+    {
+        $staff = User::create([
+            'name' => 'Laundry Staff',
+            'phone' => '09123456780',
+            'password' => 'password123',
+            'role' => 'staff',
+            'is_active' => true,
+        ]);
+        $customer = User::create([
+            'name' => 'Laundry Customer',
+            'phone' => '09123456789',
+            'password' => 'password123',
+            'role' => 'customer',
+            'is_active' => true,
+        ]);
+        $wash = Service::create(['name' => 'Wash', 'price_per_kg' => 70, 'type' => 'service']);
+
+        Sanctum::actingAs($staff);
+
+        $this->postJson('/api/orders', [
+            'customer_id' => $customer->id,
+            'service_ids' => [$wash->id],
+            'pricing_mode' => 'flat',
+        ])->assertCreated()
+            ->assertJsonPath('pricing_mode', 'flat')
+            ->assertJsonPath('weight_kg', null)
+            ->assertJsonPath('total_amount', '70.00');
+    }
+
     public function test_staff_can_manually_edit_order_status_and_completion_records_notice(): void
     {
         $staff = User::create([

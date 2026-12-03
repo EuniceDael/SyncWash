@@ -220,7 +220,7 @@ export default function CustomerComplaintsChat({
         {/* Left Side: Threads list */}
         <aside className="border-b border-line md:border-b-0 md:border-r">
           <div className="border-b border-line/60 bg-slate-50/60 p-3 px-4">
-            <span className="text-xs font-bold uppercase tracking-wider text-muted">
+            <span className="text-s font-bold tracking-wider text-muted">
               Your Reports ({complaints.length})
             </span>
           </div>
@@ -251,7 +251,7 @@ export default function CustomerComplaintsChat({
                         {c.subject}
                       </span>
                       <span
-                        className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-bold tracking-wider ${
                           c.status === "resolved"
                             ? "bg-emerald-100 text-emerald-800"
                             : c.status === "in_review"
@@ -292,7 +292,7 @@ export default function CustomerComplaintsChat({
             /* New Complaint / Report Form */
             <div className="flex-1 p-6 sm:p-8">
               <div className="max-w-xl">
-                <span className="text-xs font-bold uppercase tracking-wider text-brand">
+                <span className="text-s font-bold tracking-wider text-brand">
                   New Incident Report
                 </span>
                 <h4 className="mt-1 font-display text-xl font-bold">
@@ -304,7 +304,7 @@ export default function CustomerComplaintsChat({
 
                 {/* Quick Templates */}
                 <div className="mt-4">
-                  <label className="text-xs font-bold uppercase tracking-wider text-muted">
+                  <label className="text-s font-bold tracking-wider text-muted">
                     Quick Topic Preset
                   </label>
                   <div className="mt-2 flex flex-wrap gap-2">
@@ -327,7 +327,7 @@ export default function CustomerComplaintsChat({
 
                 <form onSubmit={handleCreateSubmit} className="mt-5 space-y-4">
                   <div>
-                    <label className="text-xs font-bold uppercase tracking-wider text-muted">
+                    <label className="text-s font-bold tracking-wider text-muted">
                       Subject / Title *
                     </label>
                     <input
@@ -340,7 +340,7 @@ export default function CustomerComplaintsChat({
                   </div>
 
                   <div>
-                    <label className="text-xs font-bold uppercase tracking-wider text-muted">
+                    <label className="text-s font-bold tracking-wider text-muted">
                       Related Laundry Order
                     </label>
                     <select
@@ -362,7 +362,7 @@ export default function CustomerComplaintsChat({
                   </div>
 
                   <div>
-                    <label className="text-xs font-bold uppercase tracking-wider text-muted">
+                    <label className="text-s font-bold tracking-wider text-muted">
                       Details / Description of Missing Items *
                     </label>
                     <textarea
@@ -410,7 +410,7 @@ export default function CustomerComplaintsChat({
                       {activeComplaint.subject}
                     </h4>
                     <span
-                      className={`rounded-full px-2.5 py-0.5 text-xs font-bold uppercase ${
+                      className={`rounded-full px-2.5 py-0.5 text-s font-bold ${
                         activeComplaint.status === "resolved"
                           ? "bg-emerald-100 text-emerald-800"
                           : activeComplaint.status === "in_review"

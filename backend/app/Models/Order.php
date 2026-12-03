@@ -21,6 +21,7 @@ class Order extends Model
         'handled_by',
         'service_id',
         'weight_kg',
+        'pricing_mode',
         'total_amount',
         'status',
         'notes',

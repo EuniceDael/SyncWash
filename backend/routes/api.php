@@ -46,6 +46,7 @@ Route::middleware('auth:sanctum')->group(function () {
 
     // Owner only: Sales Tracking, Staff CRUD, System Oversight
     Route::middleware('role:admin')->group(function () {
+        Route::patch('/services/{service}/rate', [OrderController::class, 'updateServiceRate']);
         Route::get('/owner/sales-summary', [OrderController::class, 'salesSummary']);
         Route::get('/staff', [StaffController::class, 'index']);
         Route::post('/staff', [StaffController::class, 'store']);

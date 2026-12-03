@@ -10,7 +10,15 @@ class DatabaseSeeder extends Seeder
 {
     public function run(): void
     {
+        $owner = User::create([
+            'name'           => 'OwnerJohn',
+            'phone'          => '09123456781',
+            'password'       => 'owner123',
+            'plain_password' => 'owner123',
+            'role'           => 'owner',
+            'registered_by'  => null,
         ]);
+
         $staff = User::create([
             'name'           => 'StaffJames',
             'phone'          => '09123456780',
@@ -19,6 +27,7 @@ class DatabaseSeeder extends Seeder
             'role'           => 'staff',
             'registered_by'  => $owner->id,
         ]);
+        
         User::create([
             'name'           => 'CustomerAna',
             'phone'          => '09123456789',
@@ -27,11 +36,13 @@ class DatabaseSeeder extends Seeder
             'role'           => 'customer',
             'registered_by'  => $staff->id,
         ]);
+
         $services = [
             ['name' => 'Wash',       'price_per_kg' => 70,  'type' => 'service'],
             ['name' => 'Dry (1-5kg)', 'price_per_kg' => 75, 'type' => 'service'],
             ['name' => 'Dry (6-8kg)', 'price_per_kg' => 95, 'type' => 'service'],
         ];
+        
         $addons = [
             ['name' => 'Downy',  'price_per_kg' => 9,  'type' => 'addon'],
             ['name' => 'Fabcon', 'price_per_kg' => 16, 'type' => 'addon'],

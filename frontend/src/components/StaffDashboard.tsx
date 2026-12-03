@@ -120,7 +120,6 @@ export default function StaffDashboard({ user }: { user: AuthUser }) {
   const [searchQuery, setSearchQuery] = useState("")
   const [alertMsg, setAlertMsg] = useState<{ text: string; isError: boolean } | null>(null)
 
-  // Customer Profile modal state
   const [viewCustomer, setViewCustomer] = useState<AuthUser | null>(null)
   const [isLoadingProfile, setIsLoadingProfile] = useState(false)
   const [isEditingCustomer, setIsEditingCustomer] = useState(false)
@@ -130,15 +129,17 @@ export default function StaffDashboard({ user }: { user: AuthUser }) {
   const [editPassword, setEditPassword] = useState("")
   const [showEditPassword, setShowEditPassword] = useState(false)
 
-  // New Order Form state
   const [newCustomerId, setNewCustomerId] = useState<number | "">("")
+  const [customerQuery, setCustomerQuery] = useState("")
+  const [isCustomerListOpen, setIsCustomerListOpen] = useState(false)
+  const [activeCustomerIndex, setActiveCustomerIndex] = useState(-1)
   const [newServiceIds, setNewServiceIds] = useState<number[]>([])
   const [newAddonQuantities, setNewAddonQuantities] = useState<Record<number, number>>({})
   const [newWeight, setNewWeight] = useState<number | "">("")
+  const [pricingMode, setPricingMode] = useState<"flat" | "per_kg">("flat")
   const [newNotes, setNewNotes] = useState("")
   const [isSubmittingOrder, setIsSubmittingOrder] = useState(false)
 
-  // New Customer Registration inside Staff state
   const [regName, setRegName] = useState("")
   const [regPhone, setRegPhone] = useState("")
   const [regAddress, setRegAddress] = useState("")
@@ -175,7 +176,6 @@ export default function StaffDashboard({ user }: { user: AuthUser }) {
     }, 6000)
   }
 
-  // Advance an order through the next processing stage.
   async function handleStatusChange(orderId: number, nextStatus: OrderStatus) {
     const previousStatus = orders.find((order) => order.id === orderId)?.status
     if (!previousStatus || savingStatusFor === orderId) return
@@ -201,7 +201,6 @@ export default function StaffDashboard({ user }: { user: AuthUser }) {
     }
   }
 
-  // Save a manually selected status immediately.
   async function handleStatusEdit(orderId: number, selectedStatus: OrderStatus) {
     const previousStatus = orders.find((order) => order.id === orderId)?.status
     if (!previousStatus || selectedStatus === previousStatus || savingStatusFor === orderId) return
@@ -225,11 +224,14 @@ export default function StaffDashboard({ user }: { user: AuthUser }) {
     }
   }
 
-  // Handle New Order Submission
   async function handleCreateOrderSubmit(e: React.FormEvent) {
     e.preventDefault()
-    if (!newCustomerId || newServiceIds.length === 0 || !newWeight || Number(newWeight) <= 0) {
-      showAlert("Please fill in all order details with a valid weight.", true)
+    if (
+      !newCustomerId
+      || newServiceIds.length === 0
+      || (pricingMode === "per_kg" && (!newWeight || Number(newWeight) <= 0))
+    ) {
+      showAlert("Please select a customer and service, and enter a valid weight for per-kg pricing.", true)
       return
     }
 
@@ -238,10 +240,11 @@ export default function StaffDashboard({ user }: { user: AuthUser }) {
       const created = await createOrder({
         customer_id: Number(newCustomerId),
         service_ids: newServiceIds,
+        pricing_mode: pricingMode,
         addons: Object.entries(newAddonQuantities)
           .filter(([, quantity]) => quantity > 0)
           .map(([serviceId, quantity]) => ({ service_id: Number(serviceId), quantity })),
-        weight_kg: Number(newWeight),
+        weight_kg: pricingMode === "per_kg" ? Number(newWeight) : null,
         notes: newNotes,
       })
 
@@ -249,6 +252,7 @@ export default function StaffDashboard({ user }: { user: AuthUser }) {
         `Order ${created.order_number} successfully recorded for ${created.customer?.name}! Total: ₱${Number(created.total_amount).toFixed(2)}.`
       )
       setNewWeight("")
+      setPricingMode("flat")
       setNewNotes("")
       setNewServiceIds([])
       setNewAddonQuantities({})
@@ -261,7 +265,6 @@ export default function StaffDashboard({ user }: { user: AuthUser }) {
     }
   }
 
-  // Handle Customer Registration by Staff
   async function handleCustomerRegisterSubmit(e: React.FormEvent) {
     e.preventDefault()
     setIsRegisteringCustomer(true)
@@ -286,7 +289,6 @@ export default function StaffDashboard({ user }: { user: AuthUser }) {
     }
   }
 
-  // View Customer Profile details
   async function openCustomerProfile(customerId: number) {
     setIsLoadingProfile(true)
     try {
@@ -306,7 +308,6 @@ export default function StaffDashboard({ user }: { user: AuthUser }) {
     }
   }
 
-  // Save Customer Profile updates
   async function handleSaveCustomerProfile(e: React.FormEvent) {
     e.preventDefault()
     if (!viewCustomer) return
@@ -326,7 +327,6 @@ export default function StaffDashboard({ user }: { user: AuthUser }) {
     }
   }
 
-  // Filtered orders list
   const filteredOrders = orders.filter((o) => {
     const matchesStatus = statusFilter === "all" || o.status === statusFilter
     const q = searchQuery.toLowerCase()
@@ -338,7 +338,6 @@ export default function StaffDashboard({ user }: { user: AuthUser }) {
     return matchesStatus && matchesSearch
   })
 
-  // All SMS notifications aggregated from orders
   const allNotifications: (CustomerNotification & { order_number?: string; customer_name?: string })[] = []
   orders.forEach((ord) => {
     ord.notifications?.forEach((notif) => {
@@ -353,21 +352,42 @@ export default function StaffDashboard({ user }: { user: AuthUser }) {
     (a, b) => new Date(b.created_at || b.sent_at).getTime() - new Date(a.created_at || a.sent_at).getTime()
   )
 
-  // Real-time price calculation for New Order form
   const serviceOptions = services.filter((service) => service.type === "service")
   const addonOptions = services.filter((service) => service.type === "addon")
+  const normalizedCustomerQuery = customerQuery.trim().toLowerCase()
+  const filteredCustomers = customers.filter((customer) =>
+    [customer.name, customer.phone, customer.address || ""]
+      .some((value) => value.toLowerCase().includes(normalizedCustomerQuery))
+  )
   const selectedServices = serviceOptions.filter((service) => newServiceIds.includes(service.id))
   const selectedAddons = addonOptions.filter((addon) => (newAddonQuantities[addon.id] ?? 0) > 0)
-  const serviceTotal = selectedServices.reduce((total, service) => total + Number(service.price_per_kg), 0)
+  const serviceRateTotal = selectedServices.reduce(
+    (total, service) => total + Number(
+      pricingMode === "per_kg" ? service.price_per_kg : service.flat_rate
+    ),
+    0
+  )
+  const serviceTotal = pricingMode === "per_kg"
+    ? serviceRateTotal * Number(newWeight || 0)
+    : serviceRateTotal
   const addonTotal = selectedAddons.reduce(
     (total, addon) => total + Number(addon.price_per_kg) * newAddonQuantities[addon.id],
     0
   )
   const calculatedTotal = (serviceTotal + addonTotal).toFixed(2)
+
+  function selectOrderCustomer(customer: AuthUser) {
+    setNewCustomerId(customer.id)
+    setCustomerQuery(`${customer.name} — ${customer.phone}`)
+    setIsCustomerListOpen(false)
+    setActiveCustomerIndex(-1)
+  }
   const orderServiceNames = (order: LaundryOrder) =>
     order.services?.length ? order.services.map((service) => service.name).join(" + ") : order.service?.name
   const orderAddonNames = (order: LaundryOrder) =>
     order.addons?.map((addon) => `${addon.name} (${addon.pivot?.quantity ?? 1} pcs)`).join(", ")
+  const orderPricingLabel = (order: LaundryOrder) =>
+    order.pricing_mode === "per_kg" ? `Per kg · ${order.weight_kg} kg` : "Flat rate"
 
   return (
     <div className="mt-8 space-y-8">
@@ -388,13 +408,13 @@ export default function StaffDashboard({ user }: { user: AuthUser }) {
       {/* Staff Operational Stats */}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <div className="rounded-3xl border border-line bg-white p-5 shadow-card">
-          <p className="text-xs font-semibold uppercase tracking-wider text-muted">Total Orders</p>
+          <p className="text-s font-semibold tracking-wider text-muted">Total Orders</p>
           <p className="mt-2 font-display text-3xl font-bold">{orders.length}</p>
           <p className="mt-1 text-xs text-muted">Recorded orders in system</p>
         </div>
 
         <div className="rounded-3xl border border-line bg-white p-5 shadow-card">
-          <p className="text-xs font-semibold uppercase tracking-wider text-blue-700">In Processing</p>
+          <p className="text-s font-semibold  tracking-wider text-blue-700">In Processing</p>
           <p className="mt-2 font-display text-3xl font-bold text-blue-600">
             {orders.filter((o) => ["received", "washing", "rinsing", "spinning", "drying", "folding"].includes(o.status)).length}
           </p>
@@ -402,7 +422,7 @@ export default function StaffDashboard({ user }: { user: AuthUser }) {
         </div>
 
         <div className="rounded-3xl border border-line bg-white p-5 shadow-card">
-          <p className="text-xs font-semibold uppercase tracking-wider text-emerald-700">Ready for Pickup</p>
+          <p className="text-s font-semibold tracking-wider text-emerald-700">Ready for Pickup</p>
           <p className="mt-2 font-display text-3xl font-bold text-emerald-600">
             {orders.filter((o) => o.status === "done").length}
           </p>
@@ -410,7 +430,7 @@ export default function StaffDashboard({ user }: { user: AuthUser }) {
         </div>
 
         <div className="rounded-3xl border border-line bg-white p-5 shadow-card">
-          <p className="text-xs font-semibold uppercase tracking-wider text-purple-700">Customer Base</p>
+          <p className="text-s font-semibold tracking-wider text-purple-700">Customer Base</p>
           <p className="mt-2 font-display text-3xl font-bold text-brand">{customers.length}</p>
           <p className="mt-1 text-xs text-muted">Registered by laundry staff</p>
         </div>
@@ -569,7 +589,7 @@ export default function StaffDashboard({ user }: { user: AuthUser }) {
                           )}
                           <p className="font-display text-lg font-bold text-brand">
                             ₱{Number(order.total_amount).toFixed(2)}
-                            <span className="text-xs font-normal text-muted"> ({order.weight_kg} kg)</span>
+                            <span className="text-xs font-normal text-muted"> ({orderPricingLabel(order)})</span>
                           </p>
                         </div>
 
@@ -639,7 +659,7 @@ export default function StaffDashboard({ user }: { user: AuthUser }) {
             <div>
               <h2 className="font-display text-2xl font-bold">Record New Laundry Order</h2>
               <p className="mt-1 text-sm text-muted">
-                Select Wash and/or Dry, choose optional add-ons, then enter the measured weight.
+                Select services and add-ons, then choose flat-rate or per-kg pricing.
               </p>
             </div>
             <button
@@ -653,27 +673,112 @@ export default function StaffDashboard({ user }: { user: AuthUser }) {
           <form className="mt-7 space-y-6" onSubmit={handleCreateOrderSubmit}>
             {/* Customer Picker */}
             <div>
-              <label className="text-xs font-bold uppercase tracking-wider text-muted">
+              <label htmlFor="new-order-customer" className="text-s font-bold  tracking-wider text-muted">
                 1. Select Customer *
               </label>
-              <select
-                className="mt-2 w-full rounded-2xl border border-line bg-white px-4 py-3.5 text-sm font-semibold outline-none transition focus:border-brand focus:ring-2 focus:ring-brand/15"
-                value={newCustomerId}
-                onChange={(e) => setNewCustomerId(e.target.value ? Number(e.target.value) : "")}
-                required
-              >
-                <option value="">-- Choose a registered customer --</option>
-                {customers.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name} — {c.phone} {c.address ? `(${c.address})` : ""}
-                  </option>
-                ))}
-              </select>
+              <div className="relative mt-2">
+                <input
+                  id="new-order-customer"
+                  type="text"
+                  role="combobox"
+                  aria-autocomplete="list"
+                  aria-expanded={isCustomerListOpen}
+                  aria-controls={isCustomerListOpen ? "new-order-customer-listbox" : undefined}
+                  aria-activedescendant={
+                    isCustomerListOpen && activeCustomerIndex >= 0
+                      ? `customer-option-${filteredCustomers[activeCustomerIndex]?.id}`
+                      : undefined
+                  }
+                  aria-required="true"
+                  autoComplete="off"
+                  className="w-full rounded-2xl border border-line bg-white px-4 py-3.5 text-sm font-semibold outline-none transition focus:border-brand focus:ring-2 focus:ring-brand/15"
+                  placeholder="Search by customer name, phone, or address"
+                  value={customerQuery}
+                  onFocus={() => {
+                    setIsCustomerListOpen(true)
+                    setActiveCustomerIndex(-1)
+                  }}
+                  onBlur={() => {
+                    setIsCustomerListOpen(false)
+                    setActiveCustomerIndex(-1)
+                  }}
+                  onChange={(e) => {
+                    setNewCustomerId("")
+                    setCustomerQuery(e.target.value)
+                    setIsCustomerListOpen(true)
+                    setActiveCustomerIndex(-1)
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "ArrowDown" && filteredCustomers.length > 0) {
+                      e.preventDefault()
+                      setIsCustomerListOpen(true)
+                      setActiveCustomerIndex((index) =>
+                        index >= filteredCustomers.length - 1 ? 0 : index + 1
+                      )
+                    } else if (e.key === "ArrowUp" && filteredCustomers.length > 0) {
+                      e.preventDefault()
+                      setIsCustomerListOpen(true)
+                      setActiveCustomerIndex((index) =>
+                        index <= 0 ? filteredCustomers.length - 1 : index - 1
+                      )
+                    } else if (e.key === "Enter" && isCustomerListOpen) {
+                      if (filteredCustomers.length > 0) {
+                        e.preventDefault()
+                        selectOrderCustomer(
+                          filteredCustomers[
+                            activeCustomerIndex >= 0 ? activeCustomerIndex : 0
+                          ]
+                        )
+                      } else {
+                        e.preventDefault()
+                      }
+                    } else if (e.key === "Escape" && isCustomerListOpen) {
+                      setIsCustomerListOpen(false)
+                      setActiveCustomerIndex(-1)
+                    }
+                  }}
+                />
+                {isCustomerListOpen && (
+                  <div className="absolute z-20 mt-2 w-full overflow-hidden rounded-2xl border border-line bg-white shadow-lg">
+                    <ul
+                      id="new-order-customer-listbox"
+                      role="listbox"
+                      className="max-h-60 overflow-y-auto py-1"
+                    >
+                      {filteredCustomers.map((customer, index) => (
+                        <li
+                          id={`customer-option-${customer.id}`}
+                          key={customer.id}
+                          role="option"
+                          aria-selected={index === activeCustomerIndex}
+                          onMouseDown={(e) => e.preventDefault()}
+                          onMouseEnter={() => setActiveCustomerIndex(index)}
+                          onClick={() => selectOrderCustomer(customer)}
+                          className={`cursor-pointer px-4 py-3 ${
+                            index === activeCustomerIndex ? "bg-brand-soft" : "hover:bg-slate-50"
+                          }`}
+                        >
+                          <span className="block text-sm font-semibold text-ink">{customer.name}</span>
+                          <span className="mt-0.5 block text-xs text-muted">
+                            {customer.phone}
+                            {customer.address ? ` · ${customer.address}` : ""}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                    {filteredCustomers.length === 0 && (
+                      <p role="status" className="px-4 py-3 text-sm text-muted">
+                        No matching customers found.
+                      </p>
+                    )}
+                  </div>
+                )}
+              </div>
             </div>
 
             {/* Laundry services */}
             <div>
-              <label className="text-xs font-bold uppercase tracking-wider text-muted">
+              <label className="text-s font-bold  tracking-wider text-muted">
                 2. Services Availed * (choose one or both)
               </label>
               <div className="mt-2 grid gap-3 sm:grid-cols-3">
@@ -702,7 +807,8 @@ export default function StaffDashboard({ user }: { user: AuthUser }) {
                   >
                     <p className="font-display font-bold text-ink">{srv.name}</p>
                     <p className="mt-1 text-xs font-semibold text-brand">
-                      ₱{Number(srv.price_per_kg).toFixed(2)} flat rate
+                      ₱{Number(pricingMode === "per_kg" ? srv.price_per_kg : srv.flat_rate).toFixed(2)}
+                      {pricingMode === "per_kg" ? " / kg" : " flat rate"}
                     </p>
                   </button>
                 ))}
@@ -711,7 +817,7 @@ export default function StaffDashboard({ user }: { user: AuthUser }) {
 
             {/* Optional add-ons */}
             <div>
-              <label className="text-xs font-bold uppercase tracking-wider text-muted">
+              <label className="text-s font-bold tracking-wider text-muted">
                 3. Add-ons (optional)
               </label>
               <div className="mt-2 grid gap-3 sm:grid-cols-3">
@@ -764,34 +870,80 @@ export default function StaffDashboard({ user }: { user: AuthUser }) {
               </div>
             </div>
 
-            {/* Weight Input & Order Total */}
-            <div className="grid gap-6 md:grid-cols-2">
-              <div>
-                <label className="text-xs font-bold uppercase tracking-wider text-muted">
-                  4. Weight in Kilograms (kg) *
-                </label>
-                <input
-                  type="number"
-                  step="0.1"
-                  min="0.5"
-                  max="500"
-                  className="mt-2 w-full rounded-2xl border border-line px-4 py-3.5 text-sm font-semibold outline-none transition focus:border-brand focus:ring-2 focus:ring-brand/15"
-                  placeholder="e.g. 5.5"
-                  value={newWeight}
-                  onChange={(e) => setNewWeight(e.target.value ? parseFloat(e.target.value) : "")}
-                  required
-                />
-              </div>
+            {/* Pricing Mode, Weight & Order Total */}
+            <div>
+              <fieldset>
+                <legend className="text-s font-bold tracking-wider text-muted">
+                  4. Pricing Mode *
+                </legend>
+                <div className="mt-2 grid gap-3 sm:grid-cols-2">
+                  <label className={`flex cursor-pointer items-center gap-3 rounded-2xl border p-4 transition ${
+                    pricingMode === "flat" ? "border-brand bg-brand-soft" : "border-line bg-white"
+                  }`}>
+                    <input
+                      type="radio"
+                      name="pricing-mode"
+                      value="flat"
+                      checked={pricingMode === "flat"}
+                      onChange={() => setPricingMode("flat")}
+                    />
+                    <span>
+                      <span className="block text-sm font-semibold text-ink">Flat rate</span>
+                      <span className="block text-xs text-muted">Charge the service price once.</span>
+                    </span>
+                  </label>
+                  <label className={`flex cursor-pointer items-center gap-3 rounded-2xl border p-4 transition ${
+                    pricingMode === "per_kg" ? "border-brand bg-brand-soft" : "border-line bg-white"
+                  }`}>
+                    <input
+                      type="radio"
+                      name="pricing-mode"
+                      value="per_kg"
+                      checked={pricingMode === "per_kg"}
+                      onChange={() => setPricingMode("per_kg")}
+                    />
+                    <span>
+                      <span className="block text-sm font-semibold text-ink">Per kilogram</span>
+                      <span className="block text-xs text-muted">Multiply the service rate by order weight.</span>
+                    </span>
+                  </label>
+                </div>
+              </fieldset>
+            </div>
+
+            <div className={`grid gap-6 ${pricingMode === "per_kg" ? "md:grid-cols-2" : ""}`}>
+              {pricingMode === "per_kg" && (
+                <div>
+                  <label className="text-s font-bold tracking-wider text-muted">
+                    5. Weight in Kilograms (kg) *
+                  </label>
+                  <input
+                    type="number"
+                    step="0.1"
+                    min="0.5"
+                    max="500"
+                    className="mt-2 w-full rounded-2xl border border-line px-4 py-3.5 text-sm font-semibold outline-none transition focus:border-brand focus:ring-2 focus:ring-brand/15"
+                    placeholder="e.g. 5.5"
+                    value={newWeight}
+                    onChange={(e) => setNewWeight(e.target.value ? parseFloat(e.target.value) : "")}
+                    required
+                  />
+                </div>
+              )}
 
               {/* Total Summary Display */}
-              <div className="rounded-3xl border border-brand/30 bg-gradient-to-br from-indigo-50 to-purple-50 p-5">
-                <span className="text-xs font-bold uppercase tracking-wider text-muted">Order Total</span>
+              <div className={`rounded-3xl border border-brand/30 bg-gradient-to-br from-indigo-50 to-purple-50 p-5 ${
+                pricingMode === "flat" ? "md:col-span-2" : ""
+              }`}>
+                <span className="text-s font-bold tracking-wider text-muted">Order Total</span>
                 <p className="mt-1 font-display text-3xl font-extrabold text-brand">
                   ₱{calculatedTotal}
                 </p>
                 <p className="mt-1 text-xs text-muted">
                   Services: {selectedServices.map((service) => service.name).join(" + ") || "Select service(s)"}
-                  {serviceTotal > 0 && ` · Services: ₱${serviceTotal.toFixed(2)} flat rate`}
+                  {serviceRateTotal > 0 && (pricingMode === "per_kg"
+                    ? ` · Services: ₱${serviceRateTotal.toFixed(2)}/kg × ${Number(newWeight || 0)}kg = ₱${serviceTotal.toFixed(2)}`
+                    : ` · Services: ₱${serviceTotal.toFixed(2)} flat rate`)}
                   {selectedAddons.length > 0 && ` · Add-ons: ${selectedAddons.map((addon) => `${addon.name} × ${newAddonQuantities[addon.id]} @ ₱${Number(addon.price_per_kg).toFixed(2)}`).join(", ")}`}
                 </p>
               </div>
@@ -799,7 +951,7 @@ export default function StaffDashboard({ user }: { user: AuthUser }) {
 
             {/* Garment Notes */}
             <div>
-              <label className="text-xs font-bold uppercase tracking-wider text-muted">
+              <label className="text-s font-bold  tracking-wider text-muted">
                 5. Garment Handling Notes (Optional)
               </label>
               <textarea
@@ -838,7 +990,7 @@ export default function StaffDashboard({ user }: { user: AuthUser }) {
 
             <form className="mt-6 space-y-4" onSubmit={handleCustomerRegisterSubmit}>
               <div>
-                <label className="text-xs font-semibold uppercase tracking-wider text-muted">Customer Name *</label>
+                <label className="text-s font-semibold tracking-wider text-muted">Customer Name *</label>
                 <input
                   className="mt-1.5 w-full rounded-2xl border border-line px-4 py-3 text-sm outline-none transition focus:border-brand focus:ring-2 focus:ring-brand/15"
                   placeholder="e.g. Juan dela Cruz"
@@ -849,12 +1001,12 @@ export default function StaffDashboard({ user }: { user: AuthUser }) {
               </div>
 
               <div>
-                <label className="text-xs font-semibold uppercase tracking-wider text-muted">
-                  Phone Number (09XXXXXXXXX) *
+                <label className="text-s font-semibold tracking-wider text-muted">
+                  Phone Number *
                 </label>
                 <input
                   className="mt-1.5 w-full rounded-2xl border border-line px-4 py-3 text-sm outline-none transition focus:border-brand focus:ring-2 focus:ring-brand/15"
-                  placeholder="09XXXXXXXXX"
+                  placeholder="Enter your phone number"
                   required
                   pattern="09\d{9}"
                   title="Must be 11 digits starting with 09"
@@ -864,7 +1016,7 @@ export default function StaffDashboard({ user }: { user: AuthUser }) {
               </div>
 
               <div>
-                <label className="text-xs font-semibold uppercase tracking-wider text-muted">Delivery Address</label>
+                <label className="text-s font-semibold tracking-wider text-muted">Delivery Address</label>
                 <input
                   className="mt-1.5 w-full rounded-2xl border border-line px-4 py-3 text-sm outline-none transition focus:border-brand focus:ring-2 focus:ring-brand/15"
                   placeholder="e.g. 123 Rizal St, Manila"
@@ -874,7 +1026,7 @@ export default function StaffDashboard({ user }: { user: AuthUser }) {
               </div>
 
               <div>
-                <label className="text-xs font-semibold uppercase tracking-wider text-muted">
+                <label className="text-s font-semibold tracking-wider text-muted">
                   Password (Optional)
                 </label>
                 <div className="relative mt-1.5">
@@ -1025,7 +1177,7 @@ export default function StaffDashboard({ user }: { user: AuthUser }) {
           <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-4xl bg-white p-7 shadow-soft sm:p-8">
             <div className="flex items-center justify-between border-b border-line pb-4">
               <div>
-                <span className="text-xs font-bold uppercase tracking-wider text-muted">Customer Data Profile</span>
+                <span className="text-s font-bold tracking-wider text-muted">Customer Data Profile</span>
                 <h3 className="font-display text-2xl font-bold">{viewCustomer.name}</h3>
               </div>
               <button
@@ -1040,7 +1192,7 @@ export default function StaffDashboard({ user }: { user: AuthUser }) {
             {isEditingCustomer ? (
               <form className="mt-5 space-y-4" onSubmit={handleSaveCustomerProfile}>
                 <div>
-                  <label className="text-xs font-bold text-muted uppercase">Full Name</label>
+                  <label className="text-xs font-bold text-muted">Full Name</label>
                   <input
                     className="mt-1 w-full rounded-2xl border border-line px-4 py-2.5 text-sm"
                     value={editName}
@@ -1049,7 +1201,7 @@ export default function StaffDashboard({ user }: { user: AuthUser }) {
                   />
                 </div>
                 <div>
-                  <label className="text-xs font-bold text-muted uppercase">Phone Number</label>
+                  <label className="text-s font-bold text-muted">Phone Number</label>
                   <input
                     className="mt-1 w-full rounded-2xl border border-line px-4 py-2.5 text-sm"
                     value={editPhone}
@@ -1058,7 +1210,7 @@ export default function StaffDashboard({ user }: { user: AuthUser }) {
                   />
                 </div>
                 <div>
-                  <label className="text-xs font-bold text-muted uppercase">Address</label>
+                  <label className="text-s font-bold text-muted">Address</label>
                   <input
                     className="mt-1 w-full rounded-2xl border border-line px-4 py-2.5 text-sm"
                     value={editAddress}
@@ -1066,7 +1218,7 @@ export default function StaffDashboard({ user }: { user: AuthUser }) {
                   />
                 </div>
                 <div>
-                  <label className="text-xs font-bold text-muted uppercase">
+                  <label className="text-s font-bold text-muted">
                     New Password (leave blank to keep unchanged)
                   </label>
                   <div className="relative mt-1">
@@ -1147,7 +1299,7 @@ export default function StaffDashboard({ user }: { user: AuthUser }) {
                     <div key={ord.id} className="flex items-center justify-between py-2 text-xs">
                       <div>
                         <span className="font-bold">{ord.order_number}</span> · {orderServiceNames(ord)}
-                        {orderAddonNames(ord) ? ` · Add-ons: ${orderAddonNames(ord)}` : ""} ({ord.weight_kg}kg)
+                        {orderAddonNames(ord) ? ` · Add-ons: ${orderAddonNames(ord)}` : ""} ({orderPricingLabel(ord)})
                       </div>
                       <div className="flex items-center gap-2">
                         <span className="font-bold text-brand">₱{Number(ord.total_amount).toFixed(2)}</span>

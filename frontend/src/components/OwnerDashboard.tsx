@@ -3,6 +3,7 @@ import ComplaintsManager from "./ComplaintsManager"
 import {
   AuthUser,
   LaundryOrder,
+  LaundryService,
   SalesSummary,
   createCustomer,
   createStaff,
@@ -12,8 +13,10 @@ import {
   getCustomerProfile,
   getCustomers,
   getOwnerSalesSummary,
+  getServices,
   getStaff,
   updateCustomer,
+  updateServiceRates,
   updateStaff,
 } from "../lib/auth"
 
@@ -38,8 +41,12 @@ function EyeOffIcon({ className = "size-4" }: { className?: string }) {
 }
 
 export default function OwnerDashboard({ user }: { user: AuthUser }) {
-  const [activeTab, setActiveTab] = useState<"sales" | "staff" | "customers" | "orders" | "complaints">("sales")
+  const [activeTab, setActiveTab] = useState<"sales" | "services" | "staff" | "customers" | "orders" | "complaints">("sales")
   const [salesData, setSalesData] = useState<SalesSummary | null>(null)
+  const [services, setServices] = useState<LaundryService[]>([])
+  const [flatRateDrafts, setFlatRateDrafts] = useState<Record<number, string>>({})
+  const [perKgRateDrafts, setPerKgRateDrafts] = useState<Record<number, string>>({})
+  const [savingServiceRateFor, setSavingServiceRateFor] = useState<number | null>(null)
   const [staffList, setStaffList] = useState<AuthUser[]>([])
   const [customerList, setCustomerList] = useState<AuthUser[]>([])
   const [isLoading, setIsLoading] = useState(false)
@@ -88,14 +95,16 @@ export default function OwnerDashboard({ user }: { user: AuthUser }) {
   async function loadAllData() {
     setIsLoading(true)
     try {
-      const [sales, staff, customers] = await Promise.all([
+      const [sales, staff, customers, services] = await Promise.all([
         getOwnerSalesSummary().catch(() => null),
         getStaff().catch(() => []),
         getCustomers().catch(() => []),
+        getServices(),
       ])
       setSalesData(sales)
       setStaffList(staff)
       setCustomerList(customers)
+      setServices(services)
     } catch (err) {
       showAlert(getApiErrorMessage(err), true)
     } finally {
@@ -108,6 +117,32 @@ export default function OwnerDashboard({ user }: { user: AuthUser }) {
     setTimeout(() => {
       setAlertMsg(null)
     }, 6000)
+  }
+
+  async function handleServiceRateSubmit(e: React.FormEvent, service: LaundryService) {
+    e.preventDefault()
+    const flatRate = Number(flatRateDrafts[service.id] ?? service.flat_rate)
+    const perKgRate = Number(perKgRateDrafts[service.id] ?? service.price_per_kg)
+    if (!Number.isFinite(flatRate) || flatRate <= 0 || !Number.isFinite(perKgRate) || perKgRate <= 0) {
+      showAlert("Enter both rates as amounts greater than zero.", true)
+      return
+    }
+
+    setSavingServiceRateFor(service.id)
+    try {
+      const updated = await updateServiceRates(service.id, {
+        flat_rate: flatRate,
+        price_per_kg: perKgRate,
+      })
+      setServices((current) => current.map((item) => item.id === updated.id ? updated : item))
+      setFlatRateDrafts((current) => ({ ...current, [updated.id]: String(updated.flat_rate) }))
+      setPerKgRateDrafts((current) => ({ ...current, [updated.id]: String(updated.price_per_kg) }))
+      showAlert(`${updated.name} rates updated.`)
+    } catch (err) {
+      showAlert(getApiErrorMessage(err), true)
+    } finally {
+      setSavingServiceRateFor(null)
+    }
   }
 
   // ==========================================
@@ -299,7 +334,7 @@ export default function OwnerDashboard({ user }: { user: AuthUser }) {
           }`}
         >
           <span>{alertMsg.text}</span>
-          <button onClick={() => setAlertMsg(null)} className="ml-3 text-xs underline">
+          <button onClick={() => setAlertMsg(null)} className="ml-3 text-s underline">
             Dismiss
           </button>
         </div>
@@ -309,47 +344,47 @@ export default function OwnerDashboard({ user }: { user: AuthUser }) {
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <div className="rounded-3xl border border-line bg-white p-5 shadow-card">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-bold uppercase tracking-wider text-muted">Total Revenue</span>
-            <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-bold text-emerald-800">
+            <span className="text-s font-bold tracking-wider text-muted">Total Revenue</span>
+            <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-s font-bold text-emerald-800">
               Lifetime
             </span>
           </div>
           <p className="mt-2 font-display text-3xl font-extrabold text-brand">
             ₱{Number(salesData?.total_revenue ?? 0).toFixed(2)}
           </p>
-          <p className="mt-1 text-xs text-muted">From {salesData?.total_orders ?? 0} total orders</p>
+          <p className="mt-1 text-s text-muted">From {salesData?.total_orders ?? 0} total orders</p>
         </div>
 
         <div className="rounded-3xl border border-line bg-white p-5 shadow-card">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-bold uppercase tracking-wider text-blue-700">Today's Sales</span>
-            <span className="rounded-full bg-blue-100 px-2.5 py-0.5 text-xs font-bold text-blue-800">
+            <span className="text-s font-bold uppercase tracking-wider text-blue-700">Today's Sales</span>
+            <span className="rounded-full bg-blue-100 px-2.5 py-0.5 text-s font-bold text-blue-800">
               Today
             </span>
           </div>
           <p className="mt-2 font-display text-3xl font-extrabold text-blue-600">
             ₱{Number(salesData?.today_sales ?? 0).toFixed(2)}
           </p>
-          <p className="mt-1 text-xs text-muted">{salesData?.today_orders ?? 0} orders processed today</p>
+          <p className="mt-1 text-s text-muted">{salesData?.today_orders ?? 0} orders processed today</p>
         </div>
 
         <div className="rounded-3xl border border-line bg-white p-5 shadow-card">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-bold uppercase tracking-wider text-purple-700">This Month</span>
-            <span className="rounded-full bg-purple-100 px-2.5 py-0.5 text-xs font-bold text-purple-800">
+            <span className="text-s font-bold uppercase tracking-wider text-purple-700">This Month</span>
+            <span className="rounded-full bg-purple-100 px-2.5 py-0.5 text-s font-bold text-purple-800">
               Monthly
             </span>
           </div>
           <p className="mt-2 font-display text-3xl font-extrabold text-purple-700">
             ₱{Number(salesData?.this_month_sales ?? 0).toFixed(2)}
           </p>
-          <p className="mt-1 text-xs text-muted">{salesData?.this_month_orders ?? 0} orders this month</p>
+          <p className="mt-1 text-s text-muted">{salesData?.this_month_orders ?? 0} orders this month</p>
         </div>
 
         <div className="rounded-3xl border border-line bg-white p-5 shadow-card">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-bold uppercase tracking-wider text-amber-700">Team & Clients</span>
-            <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-bold text-amber-800">
+            <span className="text-s font-bold uppercase tracking-wider text-amber-700">Team & Clients</span>
+            <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-s font-bold text-amber-800">
               Shop Size
             </span>
           </div>
@@ -357,7 +392,7 @@ export default function OwnerDashboard({ user }: { user: AuthUser }) {
             {staffList.length} <span className="text-lg font-normal text-muted">staff /</span> {customerList.length}{" "}
             <span className="text-lg font-normal text-muted">clients</span>
           </p>
-          <p className="mt-1 text-xs text-muted">Full administrative control</p>
+          <p className="mt-1 text-s text-muted">Full administrative control</p>
         </div>
       </div>
 
@@ -379,7 +414,16 @@ export default function OwnerDashboard({ user }: { user: AuthUser }) {
           }`}
         >
           <span>👔 Staff List & Management</span>
-          <span className="rounded-full bg-white/20 px-2 py-0.5 text-xs">{staffList.length}</span>
+          <span className="rounded-full bg-white/20 px-2 py-0.5 text-s">{staffList.length}</span>
+        </button>
+
+        <button
+          onClick={() => setActiveTab("services")}
+          className={`flex items-center gap-2 rounded-2xl px-5 py-3 text-sm font-bold transition ${
+            activeTab === "services" ? "bg-brand text-white shadow-button" : "bg-white text-muted hover:text-ink"
+          }`}
+        >
+          <span>🧺 Service Rates</span>
         </button>
 
         <button
@@ -389,7 +433,7 @@ export default function OwnerDashboard({ user }: { user: AuthUser }) {
           }`}
         >
           <span>👥 Customer List & Management</span>
-          <span className="rounded-full bg-white/20 px-2 py-0.5 text-xs">{customerList.length}</span>
+          <span className="rounded-full bg-white/20 px-2 py-0.5 text-s">{customerList.length}</span>
         </button>
 
         <button
@@ -399,7 +443,7 @@ export default function OwnerDashboard({ user }: { user: AuthUser }) {
           }`}
         >
           <span>📋 Recent Transactions</span>
-          <span className="rounded-full bg-white/20 px-2 py-0.5 text-xs">{salesData?.recent_orders?.length ?? 0}</span>
+          <span className="rounded-full bg-white/20 px-2 py-0.5 text-s">{salesData?.recent_orders?.length ?? 0}</span>
         </button>
 
         <button
@@ -423,9 +467,9 @@ export default function OwnerDashboard({ user }: { user: AuthUser }) {
               <div className="flex items-center justify-between border-b border-line pb-4">
                 <div>
                   <h3 className="font-display text-xl font-bold">Sales by Laundry Service</h3>
-                  <p className="text-xs text-muted">Revenue contribution per package</p>
+                  <p className="text-s text-muted">Revenue contribution per package</p>
                 </div>
-                <span className="rounded-full bg-brand-soft px-3 py-1 text-xs font-bold text-brand">
+                <span className="rounded-full bg-brand-soft px-3 py-1 text-s font-bold text-brand">
                   ₱{Number(salesData?.total_revenue ?? 0).toFixed(2)} Total
                 </span>
               </div>
@@ -445,13 +489,13 @@ export default function OwnerDashboard({ user }: { user: AuthUser }) {
                         <div className="flex items-center justify-between text-sm">
                           <span className="font-bold text-ink">
                             {srv.name}{" "}
-                            <span className="text-xs font-normal text-muted">
-                              ({srv.orders_count} orders · ₱{srv.price_per_kg} flat rate)
+                            <span className="text-s font-normal text-muted">
+                              ({srv.orders_count} orders · ₱{srv.flat_rate} flat / ₱{srv.price_per_kg}/kg)
                             </span>
                           </span>
                           <span className="font-display font-bold text-brand">
                             ₱{Number(srv.total_sales).toFixed(2)}{" "}
-                            <span className="text-xs font-normal text-muted">({percent}%)</span>
+                            <span className="text-s font-normal text-muted">({percent}%)</span>
                           </span>
                         </div>
                         {/* Progress Bar */}
@@ -473,9 +517,9 @@ export default function OwnerDashboard({ user }: { user: AuthUser }) {
               <div className="flex items-center justify-between border-b border-line pb-4">
                 <div>
                   <h3 className="font-display text-xl font-bold">Orders Pipeline & Value</h3>
-                  <p className="text-xs text-muted">Current status distribution</p>
+                  <p className="text-s text-muted">Current status distribution</p>
                 </div>
-                <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-bold text-slate-700">
+                <span className="rounded-full bg-slate-100 px-3 py-1 text-s font-bold text-slate-700">
                   {salesData?.total_orders ?? 0} Orders
                 </span>
               </div>
@@ -483,11 +527,11 @@ export default function OwnerDashboard({ user }: { user: AuthUser }) {
               <div className="mt-6 grid grid-cols-2 gap-3">
                 {salesData?.status_breakdown?.map((st) => (
                   <div key={st.status} className="rounded-2xl border border-line bg-canvas p-4">
-                    <span className="text-xs font-bold uppercase tracking-wider text-muted">
+                    <span className="text-s font-bold tracking-wider text-muted">
                       {st.status}
                     </span>
                     <p className="mt-1 font-display text-2xl font-bold text-ink">{st.count}</p>
-                    <p className="text-xs font-semibold text-brand">₱{Number(st.total).toFixed(2)}</p>
+                    <p className="text-s font-semibold text-brand">₱{Number(st.total).toFixed(2)}</p>
                   </div>
                 ))}
               </div>
@@ -499,31 +543,100 @@ export default function OwnerDashboard({ user }: { user: AuthUser }) {
             <h3 className="font-display text-lg font-bold">Sales Benchmark Summary</h3>
             <div className="mt-4 grid gap-4 sm:grid-cols-3">
               <div className="rounded-2xl border border-purple-200 bg-white p-4">
-                <p className="text-xs text-muted uppercase font-bold">Today's Revenue</p>
+                <p className="text-s text-muted font-bold">Today's Revenue</p>
                 <p className="mt-1 font-display text-2xl font-extrabold text-brand">
                   ₱{Number(salesData?.today_sales ?? 0).toFixed(2)}
                 </p>
-                <p className="text-xs text-muted">{salesData?.today_orders ?? 0} orders today</p>
+                <p className="text-s text-muted">{salesData?.today_orders ?? 0} orders today</p>
               </div>
 
               <div className="rounded-2xl border border-indigo-200 bg-white p-4">
-                <p className="text-xs text-muted uppercase font-bold">This Week's Revenue</p>
+                <p className="text-s text-muted font-bold">This Week's Revenue</p>
                 <p className="mt-1 font-display text-2xl font-extrabold text-indigo-700">
                   ₱{Number(salesData?.this_week_sales ?? 0).toFixed(2)}
                 </p>
-                <p className="text-xs text-muted">Weekly cumulative</p>
+                <p className="text-s text-muted">Weekly cumulative</p>
               </div>
 
               <div className="rounded-2xl border border-blue-200 bg-white p-4">
-                <p className="text-xs text-muted uppercase font-bold">This Month's Revenue</p>
+                <p className="text-s text-muted font-bold">This Month's Revenue</p>
                 <p className="mt-1 font-display text-2xl font-extrabold text-blue-700">
                   ₱{Number(salesData?.this_month_sales ?? 0).toFixed(2)}
                 </p>
-                <p className="text-xs text-muted">{salesData?.this_month_orders ?? 0} orders this month</p>
+                <p className="text-s text-muted">{salesData?.this_month_orders ?? 0} orders this month</p>
               </div>
             </div>
           </div>
         </div>
+      )}
+
+      {activeTab === "services" && (
+        <section className="rounded-4xl border border-line bg-white p-7 shadow-card sm:p-8">
+          <div className="border-b border-line pb-4">
+            <h2 className="font-display text-2xl font-bold">Laundry Service Rates</h2>
+            <p className="mt-1 text-sm text-muted">
+              Set the base rate for each service. Staff can charge it as a flat rate or multiply it by kilograms per order.
+            </p>
+          </div>
+          <div className="mt-6 grid gap-4 md:grid-cols-2">
+            {services.filter((service) => service.type === "service").map((service) => (
+              <form
+                key={service.id}
+                className="rounded-3xl border border-line p-5"
+                onSubmit={(e) => handleServiceRateSubmit(e, service)}
+              >
+                <h3 className="font-display text-lg font-bold">{service.name}</h3>
+                <label className="mt-3 block text-sm font-semibold text-muted" htmlFor={`service-flat-rate-${service.id}`}>
+                  Flat rate (₱)
+                </label>
+                <input
+                  id={`service-flat-rate-${service.id}`}
+                  type="number"
+                  min="0.01"
+                  max="999999.99"
+                  step="0.01"
+                  required
+                  value={flatRateDrafts[service.id] ?? String(service.flat_rate)}
+                  onChange={(e) => setFlatRateDrafts((current) => ({
+                    ...current,
+                    [service.id]: e.target.value,
+                  }))}
+                  className="mt-1.5 w-full rounded-2xl border border-line px-4 py-3 text-sm outline-none transition focus:border-brand focus:ring-2 focus:ring-brand/15"
+                />
+                <label className="mt-3 block text-sm font-semibold text-muted" htmlFor={`service-per-kg-rate-${service.id}`}>
+                  Per-kilogram rate (₱/kg)
+                </label>
+                <input
+                  id={`service-per-kg-rate-${service.id}`}
+                  type="number"
+                  min="0.01"
+                  max="999999.99"
+                  step="0.01"
+                  required
+                  value={perKgRateDrafts[service.id] ?? String(service.price_per_kg)}
+                  onChange={(e) => setPerKgRateDrafts((current) => ({
+                    ...current,
+                    [service.id]: e.target.value,
+                  }))}
+                  className="mt-1.5 w-full rounded-2xl border border-line px-4 py-3 text-sm outline-none transition focus:border-brand focus:ring-2 focus:ring-brand/15"
+                />
+                <p className="mt-2 text-xs text-muted">
+                  Staff choose which rate to use for each order.
+                </p>
+                <button
+                  type="submit"
+                  disabled={savingServiceRateFor === service.id}
+                  className="mt-4 rounded-2xl bg-brand px-5 py-3 text-sm font-bold text-white shadow-button transition hover:bg-brand-dark disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {savingServiceRateFor === service.id ? "Saving..." : "Save Rate"}
+                </button>
+              </form>
+            ))}
+            {services.filter((service) => service.type === "service").length === 0 && (
+              <p className="text-sm text-muted">No active laundry services found.</p>
+            )}
+          </div>
+        </section>
       )}
 
       {/* =========================================================================
@@ -551,7 +664,7 @@ export default function OwnerDashboard({ user }: { user: AuthUser }) {
           <div className="overflow-hidden rounded-4xl border border-line bg-white shadow-card">
             <div className="border-b border-line px-6 py-4">
               <h3 className="font-display text-lg font-bold">Staff Team Directory</h3>
-              <p className="text-xs text-muted">
+              <p className="text-s text-muted">
                 Employees authorized to process laundry batches and register customer accounts
               </p>
             </div>
@@ -573,7 +686,7 @@ export default function OwnerDashboard({ user }: { user: AuthUser }) {
                         <div className="flex items-center gap-2">
                           <p className="font-display font-bold text-ink">{staff.name}</p>
                           <span
-                            className={`rounded-full px-2.5 py-0.5 text-xs font-bold ${
+                            className={`rounded-full px-2.5 py-0.5 text-s font-bold ${
                               staff.is_active
                                 ? "bg-emerald-100 text-emerald-800"
                                 : "bg-red-100 text-red-800"
@@ -582,11 +695,11 @@ export default function OwnerDashboard({ user }: { user: AuthUser }) {
                             {staff.is_active ? "Active" : "Deactivated"}
                           </span>
                         </div>
-                        <p className="text-xs text-muted">
+                        <p className="text-s text-muted">
                            {staff.phone} · Handled:{" "}
                           <strong className="text-slate-700">{staff.handled_orders_count ?? 0} orders</strong>
                         </p>
-                        <div className="mt-1 flex items-center gap-2 text-xs">
+                        <div className="mt-1 flex items-center gap-2 text-s">
                           <span className="text-muted">Password:</span>
                           <span className="font-mono font-bold text-slate-700">
                             {revealedStaffPasswords[staff.id] ? (staff.plain_password || "staff123") : "••••••••"}
@@ -619,13 +732,13 @@ export default function OwnerDashboard({ user }: { user: AuthUser }) {
                     <div className="flex items-center gap-2">
                       <button
                         onClick={() => openEditStaff(staff)}
-                        className="rounded-xl border border-line bg-white px-3.5 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100 transition"
+                        className="rounded-xl border border-line bg-white px-3.5 py-2 text-s font-bold text-slate-700 hover:bg-slate-100 transition"
                       >
                          Edit / Update
                       </button>
                       <button
                         onClick={() => setDeletingStaff(staff)}
-                        className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2 text-xs font-bold text-red-700 hover:bg-red-100 transition"
+                        className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2 text-s font-bold text-red-700 hover:bg-red-100 transition"
                       >
                          Delete
                       </button>
@@ -663,7 +776,7 @@ export default function OwnerDashboard({ user }: { user: AuthUser }) {
           <div className="overflow-hidden rounded-4xl border border-line bg-white shadow-card">
             <div className="border-b border-line px-6 py-4">
               <h3 className="font-display text-lg font-bold">Registered Customers Directory</h3>
-              <p className="text-xs text-muted">
+              <p className="text-s text-muted">
                 Complete customer clientele records, total spending, and account management
               </p>
             </div>
@@ -684,17 +797,17 @@ export default function OwnerDashboard({ user }: { user: AuthUser }) {
                       <div>
                         <div className="flex items-center gap-2">
                           <p className="font-display font-bold text-ink">{cust.name}</p>
-                          <span className="rounded-full bg-brand-soft px-2.5 py-0.5 text-xs font-bold text-brand">
+                          <span className="rounded-full bg-brand-soft px-2.5 py-0.5 text-s font-bold text-brand">
                             {cust.customer_orders_count ?? 0} orders
                           </span>
                         </div>
-                        <p className="text-xs text-muted">
+                        <p className="text-s text-muted">
                           📞 {cust.phone} {cust.address ? `· 📍 ${cust.address}` : ""}
                         </p>
-                        <p className="text-xs font-semibold text-brand">
+                        <p className="text-s font-semibold text-brand">
                           Total Spent: ₱{Number(cust.customer_orders_sum_total_amount ?? 0).toFixed(2)}
                         </p>
-                        <div className="mt-1 flex items-center gap-2 text-xs">
+                        <div className="mt-1 flex items-center gap-2 text-s">
                           <span className="text-muted">Password:</span>
                           <span className="font-mono font-bold text-slate-700">
                             {revealedCustomerPasswords[cust.id] ? (cust.plain_password || "12345678") : "••••••••"}
@@ -727,19 +840,19 @@ export default function OwnerDashboard({ user }: { user: AuthUser }) {
                     <div className="flex flex-wrap items-center gap-2">
                       <button
                         onClick={() => openCustomerProfileView(cust.id)}
-                        className="rounded-xl border border-line bg-white px-3.5 py-2 text-xs font-bold text-brand hover:bg-purple-50 transition"
+                        className="rounded-xl border border-line bg-white px-3.5 py-2 text-s font-bold text-brand hover:bg-purple-50 transition"
                       >
                         🔍 View Profile & History
                       </button>
                       <button
                         onClick={() => openEditCustomer(cust)}
-                        className="rounded-xl border border-line bg-white px-3.5 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100 transition"
+                        className="rounded-xl border border-line bg-white px-3.5 py-2 text-s font-bold text-slate-700 hover:bg-slate-100 transition"
                       >
                         ✏️ Edit / Update
                       </button>
                       <button
                         onClick={() => setDeletingCustomer(cust)}
-                        className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2 text-xs font-bold text-red-700 hover:bg-red-100 transition"
+                        className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2 text-s font-bold text-red-700 hover:bg-red-100 transition"
                       >
                         🗑️ Delete
                       </button>
@@ -759,7 +872,7 @@ export default function OwnerDashboard({ user }: { user: AuthUser }) {
         <div className="overflow-hidden rounded-4xl border border-line bg-white shadow-card">
           <div className="border-b border-line px-6 py-4">
             <h3 className="font-display text-lg font-bold">Recent Laundry Orders & Payments</h3>
-            <p className="text-xs text-muted">Transaction audit trail across all customers and services</p>
+            <p className="text-s text-muted">Transaction audit trail across all customers and services</p>
           </div>
 
           <div className="divide-y divide-line/60">
@@ -771,12 +884,12 @@ export default function OwnerDashboard({ user }: { user: AuthUser }) {
                   <div>
                     <div className="flex items-center gap-2">
                       <span className="font-display font-bold text-ink">{ord.order_number}</span>
-                      <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-extrabold uppercase">
+                      <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-s font-extrabold ">
                         {ord.status}
                       </span>
                     </div>
-                    <p className="text-xs text-muted mt-0.5">
-                      Customer: <strong>{ord.customer?.name}</strong> ({ord.customer?.phone}) · Services: {ord.services?.length ? ord.services.map((service) => service.name).join(" + ") : ord.service?.name}{ord.addons?.length ? ` · Add-ons: ${ord.addons.map((addon) => `${addon.name} (${addon.pivot?.quantity ?? 1} pcs)`).join(", ")}` : ""} ({ord.weight_kg}kg)
+                    <p className="text-s text-muted mt-0.5">
+                      Customer: <strong>{ord.customer?.name}</strong> ({ord.customer?.phone}) · Services: {ord.services?.length ? ord.services.map((service) => service.name).join(" + ") : ord.service?.name}{ord.addons?.length ? ` · Add-ons: ${ord.addons.map((addon) => `${addon.name} (${addon.pivot?.quantity ?? 1} pcs)`).join(", ")}` : ""} ({ord.pricing_mode === "per_kg" ? `Per kg · ${ord.weight_kg}kg` : "Flat rate"})
                     </p>
                   </div>
 
@@ -784,7 +897,7 @@ export default function OwnerDashboard({ user }: { user: AuthUser }) {
                     <span className="font-display text-base font-bold text-brand">
                       ₱{Number(ord.total_amount).toFixed(2)}
                     </span>
-                    <p className="text-xs text-muted">
+                    <p className="text-s text-muted">
                       {new Date(ord.created_at).toLocaleString()}
                     </p>
                   </div>
@@ -875,14 +988,14 @@ export default function OwnerDashboard({ user }: { user: AuthUser }) {
                 <button
                   type="button"
                   onClick={() => setIsAddStaffOpen(false)}
-                  className="rounded-2xl border border-line px-4 py-2.5 text-xs font-bold"
+                  className="rounded-2xl border border-line px-4 py-2.5 text-s font-bold"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={isSubmittingStaff}
-                  className="rounded-2xl bg-brand px-6 py-2.5 text-xs font-bold text-white shadow-button hover:bg-brand-dark disabled:opacity-60"
+                  className="rounded-2xl bg-brand px-6 py-2.5 text-s font-bold text-white shadow-button hover:bg-brand-dark disabled:opacity-60"
                 >
                   {isSubmittingStaff ? "Adding..." : "Add Staff"}
                 </button>
@@ -900,7 +1013,7 @@ export default function OwnerDashboard({ user }: { user: AuthUser }) {
           <div className="w-full max-w-md rounded-4xl bg-white p-7 shadow-soft sm:p-8">
             <div className="flex items-center justify-between border-b border-line pb-4">
               <div>
-                <span className="text-xs font-bold uppercase tracking-wider text-muted">Update Staff Account</span>
+                <span className="text-s font-bold tracking-wider text-muted">Update Staff Account</span>
                 <h3 className="font-display text-xl font-bold">{editingStaff.name}</h3>
               </div>
               <button
@@ -913,7 +1026,7 @@ export default function OwnerDashboard({ user }: { user: AuthUser }) {
 
             <form className="mt-5 space-y-4" onSubmit={handleEditStaffSubmit}>
               <div>
-                <label className="text-xs font-bold uppercase tracking-wider text-muted">Staff Name *</label>
+                <label className="text-s font-bold tracking-wider text-muted">Staff Name *</label>
                 <input
                   className="mt-1.5 w-full rounded-2xl border border-line px-4 py-3 text-sm outline-none focus:border-brand"
                   required
@@ -923,7 +1036,7 @@ export default function OwnerDashboard({ user }: { user: AuthUser }) {
               </div>
 
               <div>
-                <label className="text-xs font-bold uppercase tracking-wider text-muted">Phone Number *</label>
+                <label className="text-s font-bold tracking-wider text-muted">Phone Number *</label>
                 <input
                   className="mt-1.5 w-full rounded-2xl border border-line px-4 py-3 text-sm outline-none focus:border-brand"
                   required
@@ -936,13 +1049,13 @@ export default function OwnerDashboard({ user }: { user: AuthUser }) {
               {/* Current Staff Password */}
               <div className="rounded-2xl border border-line bg-slate-50/80 p-3.5">
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold uppercase tracking-wider text-muted">
+                  <span className="text-s font-bold tracking-wider text-muted">
                     Current Staff Password
                   </span>
                   <button
                     type="button"
                     onClick={() => setShowCurrentStaffPassword((prev) => !prev)}
-                    className="flex items-center gap-1 text-xs font-semibold text-brand hover:text-brand-dark"
+                    className="flex items-center gap-1 text-s font-semibold text-brand hover:text-brand-dark"
                     aria-label={showCurrentStaffPassword ? "Hide current password" : "Show current password"}
                   >
                     {showCurrentStaffPassword ? (
@@ -962,7 +1075,7 @@ export default function OwnerDashboard({ user }: { user: AuthUser }) {
               </div>
 
               <div>
-                <label className="text-xs font-bold uppercase tracking-wider text-muted">
+                <label className="text-s font-bold tracking-wider text-muted">
                   New Password (leave blank to keep unchanged)
                 </label>
                 <div className="relative mt-1.5">
@@ -1003,14 +1116,14 @@ export default function OwnerDashboard({ user }: { user: AuthUser }) {
                 <button
                   type="button"
                   onClick={() => setEditingStaff(null)}
-                  className="rounded-2xl border border-line px-4 py-2.5 text-xs font-bold"
+                  className="rounded-2xl border border-line px-4 py-2.5 text-s font-bold"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={isSubmittingStaff}
-                  className="rounded-2xl bg-brand px-6 py-2.5 text-xs font-bold text-white shadow-button hover:bg-brand-dark disabled:opacity-60"
+                  className="rounded-2xl bg-brand px-6 py-2.5 text-s font-bold text-white shadow-button hover:bg-brand-dark disabled:opacity-60"
                 >
                   {isSubmittingStaff ? "Saving..." : "Save Changes"}
                 </button>
@@ -1030,7 +1143,7 @@ export default function OwnerDashboard({ user }: { user: AuthUser }) {
               🗑️
             </div>
             <h3 className="mt-4 font-display text-xl font-bold text-ink">Remove Staff Member?</h3>
-            <p className="mt-2 text-xs leading-relaxed text-muted">
+            <p className="mt-2 text-s leading-relaxed text-muted">
               Are you sure you want to delete <strong className="text-ink">{deletingStaff.name}</strong>? Orders previously handled by this staff will remain intact and be archived under the owner.
             </p>
 
@@ -1038,7 +1151,7 @@ export default function OwnerDashboard({ user }: { user: AuthUser }) {
               <button
                 type="button"
                 onClick={() => setDeletingStaff(null)}
-                className="rounded-2xl border border-line px-5 py-2.5 text-xs font-bold"
+                className="rounded-2xl border border-line px-5 py-2.5 text-s font-bold"
               >
                 Cancel
               </button>
@@ -1046,7 +1159,7 @@ export default function OwnerDashboard({ user }: { user: AuthUser }) {
                 type="button"
                 onClick={handleDeleteStaffConfirm}
                 disabled={isSubmittingStaff}
-                className="rounded-2xl bg-red-600 px-6 py-2.5 text-xs font-bold text-white shadow-button hover:bg-red-700 disabled:opacity-60"
+                className="rounded-2xl bg-red-600 px-6 py-2.5 text-s font-bold text-white shadow-button hover:bg-red-700 disabled:opacity-60"
               >
                 {isSubmittingStaff ? "Deleting..." : "Yes, Delete Staff"}
               </button>
@@ -1131,7 +1244,7 @@ export default function OwnerDashboard({ user }: { user: AuthUser }) {
                     {showAddCustomerPassword ? <EyeOffIcon className="size-4" /> : <EyeIcon className="size-4" />}
                   </button>
                 </div>
-                <p className="mt-1 text-xs text-muted">
+                <p className="mt-1 text-s text-muted">
                   Leave blank to use default initial password: <strong className="text-brand">12345678</strong>.
                 </p>
               </div>
@@ -1140,14 +1253,14 @@ export default function OwnerDashboard({ user }: { user: AuthUser }) {
                 <button
                   type="button"
                   onClick={() => setIsAddCustomerOpen(false)}
-                  className="rounded-2xl border border-line px-4 py-2.5 text-xs font-bold"
+                  className="rounded-2xl border border-line px-4 py-2.5 text-s font-bold"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={isSubmittingCustomer}
-                  className="rounded-2xl bg-brand px-6 py-2.5 text-xs font-bold text-white shadow-button hover:bg-brand-dark disabled:opacity-60"
+                  className="rounded-2xl bg-brand px-6 py-2.5 text-s font-bold text-white shadow-button hover:bg-brand-dark disabled:opacity-60"
                 >
                   {isSubmittingCustomer ? "Registering..." : "Register Customer"}
                 </button>
@@ -1165,7 +1278,7 @@ export default function OwnerDashboard({ user }: { user: AuthUser }) {
           <div className="w-full max-w-md rounded-4xl bg-white p-7 shadow-soft sm:p-8">
             <div className="flex items-center justify-between border-b border-line pb-4">
               <div>
-                <span className="text-xs font-bold uppercase tracking-wider text-muted">Update Customer Profile</span>
+                <span className="text-s font-bold tracking-wider text-muted">Update Customer Profile</span>
                 <h3 className="font-display text-xl font-bold">{editingCustomer.name}</h3>
               </div>
               <button
@@ -1178,7 +1291,7 @@ export default function OwnerDashboard({ user }: { user: AuthUser }) {
 
             <form className="mt-5 space-y-4" onSubmit={handleEditCustomerSubmit}>
               <div>
-                <label className="text-xs font-bold uppercase tracking-wider text-muted">Customer Name *</label>
+                <label className="text-s font-bold tracking-wider text-muted">Customer Name *</label>
                 <input
                   className="mt-1.5 w-full rounded-2xl border border-line px-4 py-3 text-sm outline-none focus:border-brand"
                   required
@@ -1188,7 +1301,7 @@ export default function OwnerDashboard({ user }: { user: AuthUser }) {
               </div>
 
               <div>
-                <label className="text-xs font-bold uppercase tracking-wider text-muted">Phone Number *</label>
+                <label className="text-s font-bold tracking-wider text-muted">Phone Number *</label>
                 <input
                   className="mt-1.5 w-full rounded-2xl border border-line px-4 py-3 text-sm outline-none focus:border-brand"
                   required
@@ -1199,7 +1312,7 @@ export default function OwnerDashboard({ user }: { user: AuthUser }) {
               </div>
 
               <div>
-                <label className="text-xs font-bold uppercase tracking-wider text-muted">Address</label>
+                <label className="text-s font-bold tracking-wider text-muted">Address</label>
                 <input
                   className="mt-1.5 w-full rounded-2xl border border-line px-4 py-3 text-sm outline-none focus:border-brand"
                   value={customerFormAddress}
@@ -1210,13 +1323,13 @@ export default function OwnerDashboard({ user }: { user: AuthUser }) {
               {/* Current Customer Password */}
               <div className="rounded-2xl border border-line bg-slate-50/80 p-3.5">
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold uppercase tracking-wider text-muted">
+                  <span className="text-s font-bold tracking-wider text-muted">
                     Current Customer Password
                   </span>
                   <button
                     type="button"
                     onClick={() => setShowCurrentCustomerPassword((prev) => !prev)}
-                    className="flex items-center gap-1 text-xs font-semibold text-brand hover:text-brand-dark"
+                    className="flex items-center gap-1 text-s font-semibold text-brand hover:text-brand-dark"
                     aria-label={showCurrentCustomerPassword ? "Hide current password" : "Show current password"}
                   >
                     {showCurrentCustomerPassword ? (
@@ -1236,7 +1349,7 @@ export default function OwnerDashboard({ user }: { user: AuthUser }) {
               </div>
 
               <div>
-                <label className="text-xs font-bold uppercase tracking-wider text-muted">
+                <label className="text-s font-bold tracking-wider text-muted">
                   New Password (leave blank to keep unchanged)
                 </label>
                 <div className="relative mt-1.5">
@@ -1264,14 +1377,14 @@ export default function OwnerDashboard({ user }: { user: AuthUser }) {
                 <button
                   type="button"
                   onClick={() => setEditingCustomer(null)}
-                  className="rounded-2xl border border-line px-4 py-2.5 text-xs font-bold"
+                  className="rounded-2xl border border-line px-4 py-2.5 text-s font-bold"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={isSubmittingCustomer}
-                  className="rounded-2xl bg-brand px-6 py-2.5 text-xs font-bold text-white shadow-button hover:bg-brand-dark disabled:opacity-60"
+                  className="rounded-2xl bg-brand px-6 py-2.5 text-s font-bold text-white shadow-button hover:bg-brand-dark disabled:opacity-60"
                 >
                   {isSubmittingCustomer ? "Saving..." : "Save Changes"}
                 </button>
@@ -1291,7 +1404,7 @@ export default function OwnerDashboard({ user }: { user: AuthUser }) {
               ⚠️
             </div>
             <h3 className="mt-4 font-display text-xl font-bold text-ink">Delete Customer Account?</h3>
-            <p className="mt-2 text-xs leading-relaxed text-muted">
+            <p className="mt-2 text-s leading-relaxed text-muted">
               Are you sure you want to delete <strong className="text-ink">{deletingCustomer.name}</strong>? This will permanently remove their profile, orders, and notifications.
             </p>
 
@@ -1299,7 +1412,7 @@ export default function OwnerDashboard({ user }: { user: AuthUser }) {
               <button
                 type="button"
                 onClick={() => setDeletingCustomer(null)}
-                className="rounded-2xl border border-line px-5 py-2.5 text-xs font-bold"
+                className="rounded-2xl border border-line px-5 py-2.5 text-s font-bold"
               >
                 Cancel
               </button>
@@ -1307,7 +1420,7 @@ export default function OwnerDashboard({ user }: { user: AuthUser }) {
                 type="button"
                 onClick={handleDeleteCustomerConfirm}
                 disabled={isSubmittingCustomer}
-                className="rounded-2xl bg-red-600 px-6 py-2.5 text-xs font-bold text-white shadow-button hover:bg-red-700 disabled:opacity-60"
+                className="rounded-2xl bg-red-600 px-6 py-2.5 text-s font-bold text-white shadow-button hover:bg-red-700 disabled:opacity-60"
               >
                 {isSubmittingCustomer ? "Deleting..." : "Yes, Delete Customer"}
               </button>
@@ -1324,7 +1437,7 @@ export default function OwnerDashboard({ user }: { user: AuthUser }) {
           <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-4xl bg-white p-7 shadow-soft sm:p-8">
             <div className="flex items-center justify-between border-b border-line pb-4">
               <div>
-                <span className="text-xs font-bold uppercase tracking-wider text-muted">Customer Analytics Profile</span>
+                <span className="text-s font-bold    tracking-wider text-muted">Customer Analytics Profile</span>
                 <h3 className="font-display text-2xl font-bold">{viewingCustomer.name}</h3>
               </div>
               <button
@@ -1338,12 +1451,12 @@ export default function OwnerDashboard({ user }: { user: AuthUser }) {
             <div className="mt-5 space-y-4">
               <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                 <div className="rounded-2xl bg-canvas p-3">
-                  <p className="text-xs text-muted">Contact Phone</p>
+                  <p className="text-s text-muted">Contact Phone</p>
                   <p className="font-bold text-ink">{viewingCustomer.phone}</p>
                 </div>
                 <div className="rounded-2xl bg-canvas p-3">
                   <div className="flex items-center justify-between">
-                    <p className="text-xs text-muted">Account Password</p>
+                    <p className="text-s text-muted">Account Password</p>
                     <button
                       type="button"
                       onClick={() => setShowViewCustomerPassword((prev) => !prev)}
@@ -1366,17 +1479,17 @@ export default function OwnerDashboard({ user }: { user: AuthUser }) {
                   </p>
                 </div>
                 <div className="rounded-2xl bg-canvas p-3">
-                  <p className="text-xs text-muted">Total Orders Placed</p>
+                  <p className="text-s text-muted">Total Orders Placed</p>
                   <p className="font-bold text-ink">{viewingCustomer.orders_count ?? 0} orders</p>
                 </div>
                 <div className="rounded-2xl bg-canvas p-3">
-                  <p className="text-xs text-muted">Total Revenue Spent</p>
+                  <p className="text-s text-muted">Total Revenue Spent</p>
                   <p className="font-bold text-brand">₱{Number(viewingCustomer.total_spent ?? 0).toFixed(2)}</p>
                 </div>
               </div>
 
               <div className="rounded-2xl bg-canvas p-3">
-                <p className="text-xs text-muted">Delivery Address</p>
+                <p className="text-s text-muted">Delivery Address</p>
                 <p className="font-bold text-ink">{viewingCustomer.address || "No address on file."}</p>
               </div>
 
@@ -1385,13 +1498,13 @@ export default function OwnerDashboard({ user }: { user: AuthUser }) {
                 <h4 className="font-display font-bold">Past Laundry Orders</h4>
                 <div className="mt-3 divide-y divide-line/60">
                   {!viewingCustomer.customer_orders || viewingCustomer.customer_orders.length === 0 ? (
-                    <p className="py-4 text-xs text-muted">No orders on record.</p>
+                    <p className="py-4 text-s text-muted">No orders on record.</p>
                   ) : (
                     viewingCustomer.customer_orders.map((ord) => (
-                      <div key={ord.id} className="flex items-center justify-between py-2.5 text-xs">
+                      <div key={ord.id} className="flex items-center justify-between py-2.5 text-s">
                         <div>
-                          <span className="font-bold">{ord.order_number}</span> · {ord.services?.length ? ord.services.map((service) => service.name).join(" + ") : ord.service?.name}{ord.addons?.length ? ` · Add-ons: ${ord.addons.map((addon) => `${addon.name} (${addon.pivot?.quantity ?? 1} pcs)`).join(", ")}` : ""} ({ord.weight_kg}kg)
-                        </div>
+                          <span className="font-bold">{ord.order_number}</span> · {ord.services?.length ? ord.services.map((service) => service.name).join(" + ") : ord.service?.name}{ord.addons?.length ? ` · Add-ons: ${ord.addons.map((addon) => `${addon.name} (${addon.pivot?.quantity ?? 1} pcs)`).join(", ")}` : ""} ({ord.pricing_mode === "per_kg" ? `Per kg · ${ord.weight_kg}kg` : "Flat rate"})
+                        </div>  
                         <div className="flex items-center gap-2">
                           <span className="font-bold text-brand">₱{Number(ord.total_amount).toFixed(2)}</span>
                           <span className="rounded-full bg-slate-100 px-2 py-0.5 font-bold uppercase text-slate-700">

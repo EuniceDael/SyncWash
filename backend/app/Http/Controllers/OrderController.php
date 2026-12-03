@@ -24,9 +24,9 @@ class OrderController extends Controller
 
         $query = Order::with([
             'customer:id,name,phone,address',
-            'service:id,name,price_per_kg',
-            'services:id,name,price_per_kg,type',
-            'addons:id,name,price_per_kg,type',
+            'service:id,name,price_per_kg,flat_rate',
+            'services:id,name,price_per_kg,flat_rate,type',
+            'addons:id,name,price_per_kg,flat_rate,type',
             'handler:id,name',
             'statusLogs.changer:id,name',
             'notifications' => fn ($q) => $q->latest()->limit(5),
@@ -63,6 +63,20 @@ class OrderController extends Controller
         return Service::where('is_active', true)->orderBy('name')->get();
     }
 
+    public function updateServiceRate(Request $request, Service $service)
+    {
+        abort_unless($service->type === 'service', 404);
+
+        $data = $request->validate([
+            'price_per_kg' => ['required', 'numeric', 'min:0.01', 'max:999999.99'],
+            'flat_rate' => ['required', 'numeric', 'min:0.01', 'max:999999.99'],
+        ]);
+
+        $service->update($data);
+
+        return response()->json($service->fresh());
+    }
+
     /**
      * Create a new order (Staff & Admin).
      */
@@ -72,10 +86,11 @@ class OrderController extends Controller
             'customer_id'  => ['required', 'exists:users,id'],
             'service_ids'  => ['required', 'array', 'min:1', 'max:2'],
             'service_ids.*' => ['required', 'integer', 'distinct', 'exists:services,id'],
+            'pricing_mode' => ['sometimes', 'in:flat,per_kg'],
             'addons' => ['nullable', 'array'],
             'addons.*.service_id' => ['required', 'integer', 'distinct', 'exists:services,id'],
             'addons.*.quantity' => ['required', 'integer', 'min:1', 'max:100'],
-            'weight_kg'    => ['required', 'numeric', 'min:0.5', 'max:500'],
+            'weight_kg'    => ['required_unless:pricing_mode,flat', 'nullable', 'numeric', 'min:0.5', 'max:500'],
             'notes'        => ['nullable', 'string', 'max:500'],
         ]);
 
@@ -108,8 +123,12 @@ class OrderController extends Controller
 
         $customer = User::findOrFail($data['customer_id']);
         $initialStatus = 'received';
+        $pricingMode = $data['pricing_mode'] ?? 'flat';
+        $weightKg = $data['weight_kg'] ?? null;
 
-        $serviceTotal = $services->sum('price_per_kg');
+        $servicePriceField = $pricingMode === 'per_kg' ? 'price_per_kg' : 'flat_rate';
+        $serviceTotal = $services->sum($servicePriceField)
+            * ($pricingMode === 'per_kg' ? $weightKg : 1);
         $addonTotal = $addonItems->sum(function ($item) use ($addons) {
             $addon = $addons->firstWhere('id', $item['service_id']);
 
@@ -117,12 +136,13 @@ class OrderController extends Controller
         });
         $totalAmount = round($serviceTotal + $addonTotal, 2);
 
-        $order = DB::transaction(function () use ($data, $request, $customer, $services, $addonItems, $totalAmount, $initialStatus) {
+        $order = DB::transaction(function () use ($data, $request, $customer, $services, $addonItems, $totalAmount, $initialStatus, $pricingMode, $weightKg) {
             $order = Order::create([
                 'customer_id'  => $customer->id,
                 'handled_by'   => $request->user()->id,
                 'service_id'   => $services->first()->id,
-                'weight_kg'    => $data['weight_kg'],
+                'weight_kg'    => $weightKg,
+                'pricing_mode' => $pricingMode,
                 'total_amount' => $totalAmount,
                 'status'       => $initialStatus,
                 'notes'        => $data['notes'] ?? null,
@@ -144,9 +164,9 @@ class OrderController extends Controller
 
         return response()->json($order->load([
             'customer:id,name,phone,address',
-            'service:id,name,price_per_kg',
-            'services:id,name,price_per_kg,type',
-            'addons:id,name,price_per_kg,type',
+            'service:id,name,price_per_kg,flat_rate',
+            'services:id,name,price_per_kg,flat_rate,type',
+            'addons:id,name,price_per_kg,flat_rate,type',
             'handler:id,name',
             'statusLogs.changer:id,name',
             'notifications',
@@ -165,9 +185,9 @@ class OrderController extends Controller
 
         return $order->load([
             'customer:id,name,phone,address',
-            'service:id,name,price_per_kg',
-            'services:id,name,price_per_kg,type',
-            'addons:id,name,price_per_kg,type',
+            'service:id,name,price_per_kg,flat_rate',
+            'services:id,name,price_per_kg,flat_rate,type',
+            'addons:id,name,price_per_kg,flat_rate,type',
             'handler:id,name',
             'statusLogs.changer:id,name',
             'notifications' => fn ($q) => $q->latest(),
@@ -250,9 +270,9 @@ class OrderController extends Controller
 
         return response()->json($order->load([
             'customer:id,name,phone,address',
-            'service:id,name,price_per_kg',
-            'services:id,name,price_per_kg,type',
-            'addons:id,name,price_per_kg,type',
+            'service:id,name,price_per_kg,flat_rate',
+            'services:id,name,price_per_kg,flat_rate,type',
+            'addons:id,name,price_per_kg,flat_rate,type',
             'handler:id,name',
             'statusLogs.changer:id,name',
             'notifications' => fn ($q) => $q->latest(),
@@ -288,14 +308,14 @@ class OrderController extends Controller
             ->select(
                 'services.id',
                 DB::raw('count(distinct orders.id) as orders_count'),
-                DB::raw('sum(services.price_per_kg) as total_sales')
+                DB::raw("sum(case when orders.pricing_mode = 'per_kg' then services.price_per_kg * orders.weight_kg else services.flat_rate end) as total_sales")
             )
             ->groupBy('services.id')
             ->get()
             ->keyBy('id');
 
         $salesByService = Service::where('type', 'service')
-            ->get(['id', 'name', 'price_per_kg'])
+            ->get(['id', 'name', 'price_per_kg', 'flat_rate'])
             ->map(function ($s) use ($serviceSales) {
                 $sales = $serviceSales->get($s->id);
 
@@ -303,6 +323,7 @@ class OrderController extends Controller
                     'id'           => $s->id,
                     'name'         => $s->name,
                     'price_per_kg' => (float) $s->price_per_kg,
+                    'flat_rate'    => (float) $s->flat_rate,
                     'orders_count' => (int) ($sales->orders_count ?? 0),
                     'total_sales'  => (float) ($sales->total_sales ?? 0),
                 ];
@@ -317,8 +338,8 @@ class OrderController extends Controller
         $recentOrders = Order::with([
             'customer:id,name,phone',
             'service:id,name',
-            'services:id,name,price_per_kg,type',
-            'addons:id,name,price_per_kg,type',
+            'services:id,name,price_per_kg,flat_rate,type',
+            'addons:id,name,price_per_kg,flat_rate,type',
             'handler:id,name',
         ])
             ->latest()

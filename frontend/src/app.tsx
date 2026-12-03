@@ -104,9 +104,6 @@ function getFormattedDate() {
   return new Date().toLocaleDateString(undefined, options)
 }
 
-/* =========================================================================
-   CUSTOMER DASHBOARD (Orders, Schedule & Pricing)
-   ========================================================================= */
 const days = [
   { day: "Tue", date: "14" },
   { day: "Wed", date: "15" },
@@ -197,7 +194,7 @@ function CustomerDashboardView({ user }: { user: AuthUser }) {
                     <p className="mt-2 text-sm text-indigo-100">
                       Services: {activeOrder.services?.length
                         ? activeOrder.services.map((service) => service.name).join(" + ")
-                        : activeOrder.service?.name} ({activeOrder.weight_kg} kg)
+                        : activeOrder.service?.name} ({activeOrder.pricing_mode === "per_kg" ? `Per kg · ${activeOrder.weight_kg} kg` : "Flat rate"})
                       {activeOrder.addons?.length ? ` · Add-ons: ${activeOrder.addons.map((addon) => `${addon.name} (${addon.pivot?.quantity ?? 1} pcs)`).join(", ")}` : ""}
                       {" · "}Total: ₱{Number(activeOrder.total_amount).toFixed(2)}
                     </p>

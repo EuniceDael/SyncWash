@@ -34,6 +34,7 @@ export type LaundryService = {
   id: number
   name: string
   price_per_kg: number
+  flat_rate: number
   is_active?: boolean
   type: "service" | "addon"
 }
@@ -64,14 +65,15 @@ export type LaundryOrder = {
   customer_id: number
   handled_by: number
   service_id: number
-  weight_kg: number
+  weight_kg: number | null
+  pricing_mode: "flat" | "per_kg"
   total_amount: number
   status: OrderStatus
   notes: string | null
   picked_up_at: string | null
   created_at: string
   customer?: { id: number; name: string; phone: string; address?: string }
-  service?: { id: number; name: string; price_per_kg: number }
+  service?: { id: number; name: string; price_per_kg: number; flat_rate: number }
   services?: LaundryService[]
   addons?: (LaundryService & { pivot?: { quantity: number } })[]
   handler?: { id: number; name: string }
@@ -91,6 +93,7 @@ export type SalesSummary = {
     id: number
     name: string
     price_per_kg: number
+    flat_rate: number
     orders_count: number
     total_sales: number
   }[]
@@ -246,6 +249,19 @@ export async function getServices() {
   return data
 }
 
+export async function updateServiceRates(
+  serviceId: number,
+  rates: { price_per_kg: number; flat_rate: number },
+) {
+  const token = getToken()
+  const { data } = await api.patch<LaundryService>(
+    `/services/${serviceId}/rate`,
+    rates,
+    { headers: { Authorization: `Bearer ${token}` } },
+  )
+  return data
+}
+
 /** Orders API: Fetch list */
 export async function getOrders(params?: {
   status?: string
@@ -265,7 +281,8 @@ export async function createOrder(payload: {
   customer_id: number
   service_ids: number[]
   addons?: { service_id: number; quantity: number }[]
-  weight_kg: number
+  pricing_mode: "flat" | "per_kg"
+  weight_kg: number | null
   notes?: string
 }) {
   const token = getToken()

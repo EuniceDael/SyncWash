@@ -184,7 +184,7 @@ export default function ComplaintsManager({ currentUser }: ComplaintsManagerProp
           </div>
 
           <div className="mt-2 flex flex-wrap items-center gap-2 sm:mt-0">
-            <span className="text-xs font-bold uppercase tracking-wider text-muted">Status:</span>
+            <span className="text-s font-bold tracking-wider text-muted">Status:</span>
             {(["all", "open", "in_review", "resolved"] as const).map((st) => (
               <button
                 key={st}
@@ -240,7 +240,7 @@ export default function ComplaintsManager({ currentUser }: ComplaintsManagerProp
                           {c.customer?.name}
                         </span>
                         <span
-                          className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
+                          className={`rounded-full px-2 py-0.5 text-[10px] font-bold tracking-wider ${
                             c.status === "resolved"
                               ? "bg-emerald-100 text-emerald-800"
                               : c.status === "in_review"
@@ -291,7 +291,7 @@ export default function ComplaintsManager({ currentUser }: ComplaintsManagerProp
                       </h4>
                       <span className="text-xs text-muted">· {activeComplaint.customer?.phone}</span>
                       <span
-                        className={`rounded-full px-2.5 py-0.5 text-xs font-bold uppercase ${
+                        className={`rounded-full px-2.5 py-0.5 text-s font-bold ${
                           activeComplaint.status === "resolved"
                             ? "bg-emerald-100 text-emerald-800"
                             : activeComplaint.status === "in_review"
@@ -349,7 +349,7 @@ export default function ComplaintsManager({ currentUser }: ComplaintsManagerProp
                         · Weight: {activeComplaint.order.weight_kg ?? "?"} kg
                       </span>
                     </div>
-                    <span className="rounded-full bg-slate-200 px-2 py-0.5 font-bold uppercase text-[10px]">
+                    <span className="rounded-full bg-slate-200 px-2 py-0.5 font-bold text-[10px]">
                       {activeComplaint.order.status}
                     </span>
                   </div>
@@ -392,7 +392,7 @@ export default function ComplaintsManager({ currentUser }: ComplaintsManagerProp
 
                 {/* Quick Reply Suggestions */}
                 <div className="border-t border-line/60 bg-slate-50/50 p-2 px-4">
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-muted">
+                  <span className="text-[10px] font-bold tracking-wider text-muted">
                     Quick Staff Reply Suggestions:
                   </span>
                   <div className="mt-1 flex flex-wrap gap-1.5">
