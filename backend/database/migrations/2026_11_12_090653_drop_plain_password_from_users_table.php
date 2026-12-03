@@ -12,7 +12,7 @@ return new class extends Migration
     public function up(): void
     {
         Schema::table('users', function (Blueprint $table) {
-                $table->dropColumn('plain_password');
+             // $table->dropColumn('plain_password'); // COMMENTED OUT TO FIX SEEDER
         });
     }
 
